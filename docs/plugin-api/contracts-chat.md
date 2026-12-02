@@ -33,6 +33,7 @@ export interface CallUsage {
     cacheWriteTokens: number | undefined;
     cacheWrite1hTokens?: number;
     reasoningTokens: number | undefined;
+    serviceTier?: "flex";
 }
 ```
 
@@ -44,6 +45,7 @@ export interface CallUsage {
 - [cacheWriteTokens](#callusage-cachewritetokens)
 - [cacheWrite1hTokens](#callusage-cachewrite1htokens)
 - [reasoningTokens](#callusage-reasoningtokens)
+- [serviceTier](#callusage-servicetier)
 
 ### CallUsage inputTokens
 
@@ -90,6 +92,14 @@ The reasoning portion of the output tokens.
 
 ```ts
 reasoningTokens: number | undefined;
+```
+
+### CallUsage serviceTier
+
+Billing tier when discounted from Standard catalog rates (e.g. Google Flex 0.5x).
+
+```ts
+serviceTier?: "flex";
 ```
 
 ## ChatKind
