@@ -10,7 +10,7 @@ import {
 	type Provider,
 	type StreamFunction,
 } from "@earendil-works/pi-ai";
-import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { builtinProviders, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { lazyApi, lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
@@ -57,23 +57,71 @@ export type { ThinkingLevel };
 // Route handlers can have separate module instances in Next.js. All of
 // their collections see the same validated overlay without changing auth.
 const CATALOG_KEY = Symbol.for("lh.model-catalog-overlay");
-const catalogGlobal = globalThis as typeof globalThis & { [CATALOG_KEY]?: ReadonlyMap<string, readonly Model<Api>[]> };
+const GOOGLE_CATALOG_KEY = Symbol.for("lh.google-model-catalog-overlay");
+const catalogGlobal = globalThis as typeof globalThis & {
+	[CATALOG_KEY]?: ReadonlyMap<string, readonly Model<Api>[]>;
+	[GOOGLE_CATALOG_KEY]?: readonly Model<Api>[];
+};
 
 export function setModelCatalogOverlay(models: ReadonlyMap<string, readonly Model<Api>[]>): void {
 	catalogGlobal[CATALOG_KEY] = models;
+}
+
+export function setGoogleModelCatalogOverlay(models: readonly Model<Api>[]): void {
+	catalogGlobal[GOOGLE_CATALOG_KEY] = models;
+}
+
+let bundledGoogleIds: ReadonlySet<string> | undefined;
+function googleBaselineIds(): ReadonlySet<string> {
+	return bundledGoogleIds ??= new Set(getBuiltinModels("google").map((model) => model.id));
+}
+
+/** True when a Google model is already defined by bundled pi-ai or curated pi.dev metadata. */
+export function hasCuratedCatalogModel(provider: string, id: string): boolean {
+	if (provider === "google" && googleBaselineIds().has(id)) return true;
+	return catalogGlobal[CATALOG_KEY]?.get(provider)?.some((model) => model.id === id) ?? false;
+}
+
+/** True when a model comes exclusively from Google's live /v1beta/models
+ *  supplement (no bundled pi-ai or curated pi.dev pricing entry yet). */
+export function isUnpricedCatalogModel(provider: string, id: string): boolean {
+	if (provider !== "google") return false;
+	const supplement = catalogGlobal[GOOGLE_CATALOG_KEY];
+	if (!supplement?.some((model) => model.id === id)) return false;
+	return !hasCuratedCatalogModel(provider, id);
+}
+
+function mergeCatalogOverlay<T extends { id: string }>(
+	base: readonly T[],
+	extra: readonly T[] | undefined,
+	supplement: readonly T[] | undefined,
+): T[] {
+	const combined = extra?.length ? [...base, ...extra] : [...base];
+	if (!supplement?.length) return combined;
+	const seen = new Set(combined.map((model) => model.id));
+	for (const model of supplement) {
+		if (!seen.has(model.id)) {
+			seen.add(model.id);
+			combined.push(model);
+		}
+	}
+	return combined;
 }
 
 function withCatalogOverlay(provider: Provider): Provider {
 	return {
 		...provider,
 		getModels: () => {
+			const base = provider.getModels();
 			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
-			return extra?.length ? [...provider.getModels(), ...extra] : provider.getModels();
+			const supplement = provider.id === "google" ? catalogGlobal[GOOGLE_CATALOG_KEY] : undefined;
+			return extra?.length || supplement?.length ? mergeCatalogOverlay(base, extra, supplement) : base;
 		},
 		getAllModels: () => {
 			const base = provider.getAllModels?.() ?? provider.getModels();
 			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
-			return extra?.length ? [...base, ...extra] : base;
+			const supplement = provider.id === "google" ? catalogGlobal[GOOGLE_CATALOG_KEY] : undefined;
+			return extra?.length || supplement?.length ? mergeCatalogOverlay(base, extra, supplement) : base;
 		},
 	};
 }
