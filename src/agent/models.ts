@@ -1,5 +1,6 @@
 import {
 	clampThinkingLevel,
+	createAssistantMessageEventStream,
 	createModels,
 	getSupportedThinkingLevels,
 	type Api,
@@ -13,8 +14,10 @@ import {
 import { builtinProviders, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { lazyApi, lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { Agent, fetch as undiciFetch } from "undici";
 import { type ModelRole } from "../../config.ts";
-import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
+import { markFlexUsage } from "../core/contracts/chat.ts";
+import { DEFAULT_THINKING_ORDER, type GoogleFlexTier } from "../core/settings.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
@@ -197,6 +200,52 @@ function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 	return supported[0] ?? "off";
 }
 
+export const GOOGLE_FLEX_TIMEOUT_MS = 600_000;
+export const GOOGLE_FLEX_MAX_RETRIES = 6;
+
+const GOOGLE_FLEX_READER_KEY = Symbol.for("lh.google-flex-tier-reader");
+const GOOGLE_FLEX_DISPATCHER_KEY = Symbol.for("lh.google-flex-dispatcher");
+const flexGlobal = globalThis as typeof globalThis & {
+	[GOOGLE_FLEX_READER_KEY]?: () => GoogleFlexTier;
+	[GOOGLE_FLEX_DISPATCHER_KEY]?: Agent;
+};
+
+/** Runtime Flex policy is supplied by the server composition root (stores.ts),
+ *  never imported directly from stores by the agent layer. */
+export function configureGoogleFlexTier(read: () => GoogleFlexTier): void {
+	flexGlobal[GOOGLE_FLEX_READER_KEY] = read;
+}
+
+function currentGoogleFlexTier(): GoogleFlexTier {
+	return flexGlobal[GOOGLE_FLEX_READER_KEY]?.() ?? "off";
+}
+
+function googleFlexFetch(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> {
+	const dispatcher = flexGlobal[GOOGLE_FLEX_DISPATCHER_KEY] ??= new Agent({
+		headersTimeout: GOOGLE_FLEX_TIMEOUT_MS,
+		bodyTimeout: GOOGLE_FLEX_TIMEOUT_MS,
+	});
+	return undiciFetch(input as Parameters<typeof undiciFetch>[0], {
+		...(init as Record<string, unknown>),
+		dispatcher,
+	}) as unknown as Promise<Response>;
+}
+
+function withFlexUsageStream(source: ReturnType<Models["streamSimple"]>): ReturnType<Models["streamSimple"]> {
+	const wrapped = createAssistantMessageEventStream();
+	(async () => {
+		for await (const event of source) {
+			if (event.type === "done") markFlexUsage(event.message.usage);
+			else if (event.type === "error") markFlexUsage(event.error.usage);
+			wrapped.push(event);
+		}
+		const final = await source.result();
+		markFlexUsage(final.usage);
+		wrapped.end(final);
+	})().catch(() => { wrapped.end(); });
+	return wrapped;
+}
+
 /** The production engine for a RESOLVED spec (model slots wave,
  *  2026-09-20): provider-aware catalog lookup + thinking clamp. The API
  *  key is resolved by pi-ai itself from the environment per request (the
@@ -258,7 +307,36 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
 				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
 				: requestModel;
-			return stream(wireModel, context, requestOptions);
+			const flexMode = currentGoogleFlexTier();
+			const useGoogleFlex =
+				wireModel.provider === "google"
+				&& wireModel.api === "google-generative-ai"
+				&& (flexMode === "all" || (flexMode === "background" && purpose()));
+			if (!useGoogleFlex) return stream(wireModel, context, requestOptions);
+			const prevOnPayload = requestOptions.onPayload;
+			const timeoutSignal = AbortSignal.timeout(GOOGLE_FLEX_TIMEOUT_MS);
+			const flexOptions = {
+				...requestOptions,
+				headers: { "X-Server-Timeout": String(GOOGLE_FLEX_TIMEOUT_MS / 1000), ...requestOptions.headers },
+				maxRetries: requestOptions.maxRetries ?? GOOGLE_FLEX_MAX_RETRIES,
+				signal: requestOptions.signal ? AbortSignal.any([requestOptions.signal, timeoutSignal]) : timeoutSignal,
+				...(!requestOptions.fetch ? { fetch: googleFlexFetch } : {}),
+				onPayload: async (payload: unknown, payloadModel: Model<Api>) => {
+					const record = payload && typeof payload === "object" ? payload as Record<string, unknown> : undefined;
+					const nextPayload = record
+						? {
+								...record,
+								config: {
+									...(record.config && typeof record.config === "object" ? record.config as Record<string, unknown> : {}),
+									serviceTier: "flex",
+								},
+							}
+						: payload;
+					const callerResult = await prevOnPayload?.(nextPayload, payloadModel);
+					return callerResult === undefined ? nextPayload : callerResult;
+				},
+			};
+			return withFlexUsageStream(models.streamSimple(wireModel, context, flexOptions));
 		},
 	};
 }

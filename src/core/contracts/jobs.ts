@@ -6,7 +6,7 @@
  * master. Pure types + protocol docs + tiny pure helpers; type-only imports
  * of "ai" (safe everywhere: server, client, tests). See docs/archive/vision.md.
  */
-import type { CallUsage } from "./chat.ts";
+import { isFlexUsage, type CallUsage } from "./chat.ts";
 import type { PluginBackgroundResult } from "../plugin-workers.ts";
 import type { LhMessage, LhMarkerMessage } from "../native-messages.ts";
 import { newHandoffMessage } from "../native-messages.ts";
@@ -92,6 +92,7 @@ export interface UsageStepLike {
 	inputTokenDetails?: { cacheReadTokens?: number; cacheWriteTokens?: number; cacheWrite1hTokens?: number } | undefined;
 	outputTokens?: number | undefined;
 	outputTokenDetails?: { reasoningTokens?: number } | undefined;
+	serviceTier?: "flex";
 }
 
 /** pi-ai's Usage shape (input/output/cacheRead/cacheWrite/reasoning?) →
@@ -110,6 +111,7 @@ export function piUsageToStep(usage: {
 		outputTokens: usage.output,
 		inputTokenDetails: { cacheReadTokens: usage.cacheRead, cacheWriteTokens: usage.cacheWrite, cacheWrite1hTokens: usage.cacheWrite1h ?? 0 },
 		outputTokenDetails: usage.reasoning !== undefined ? { reasoningTokens: usage.reasoning } : undefined,
+		...(isFlexUsage(usage) ? { serviceTier: "flex" as const } : {}),
 	};
 }
 
@@ -131,6 +133,7 @@ export function accumulateJobUsage(
 		cacheWriteTokens: step.inputTokenDetails?.cacheWriteTokens,
 		cacheWrite1hTokens: step.inputTokenDetails?.cacheWrite1hTokens,
 		reasoningTokens: step.outputTokenDetails?.reasoningTokens,
+		...(step.serviceTier ? { serviceTier: step.serviceTier } : {}),
 	};
 	return {
 		model,

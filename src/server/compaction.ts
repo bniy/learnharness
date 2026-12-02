@@ -36,6 +36,7 @@ import {
 	COMPACTION_RESERVE_TOKENS,
 	estimateContextTokens,
 	estimateTokens,
+	isFlexUsage,
 	newCompactionMarker,
 	planTreeToText,
 	serializeForSummary,
@@ -277,6 +278,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 					cacheWriteTokens: usage.cacheWrite,
 					cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
 					reasoningTokens: usage.reasoning ?? 0,
+					...(isFlexUsage(usage) ? { serviceTier: "flex" as const } : {}),
 				},
 			],
 		});

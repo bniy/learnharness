@@ -38,7 +38,8 @@ export function callCost(call: Partial<CallUsage>, modelId: string): number | nu
 		totalTokens: input + output + cacheRead + cacheWrite,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
-	const total = calculateCost(model, usage).total;
+	const rawTotal = calculateCost(model, usage).total;
+	const total = call.serviceTier === "flex" ? rawTotal * 0.5 : rawTotal;
 	return Number.isFinite(total) && total >= 0 ? total : null;
 }
 

@@ -348,12 +348,23 @@ export interface DictationSettings {
 	language?: DictationLanguage;
 }
 
+export const GOOGLE_FLEX_TIERS = ["off", "background", "all"] as const;
+export type GoogleFlexTier = (typeof GOOGLE_FLEX_TIERS)[number];
+export function isGoogleFlexTier(value: unknown): value is GoogleFlexTier {
+	return typeof value === "string" && (GOOGLE_FLEX_TIERS as readonly string[]).includes(value);
+}
+
 /** Agent settings — everything about the non-conversation machinery. */
 export interface AgentSettings {
 	/** Maximum simultaneous background-worker model requests (default 8).
 	 *  Direct conversations bypass this limit. Positive safe integers only:
 	 *  no arbitrary ceiling, rounding, or clamping. */
 	workerRequestConcurrency?: number;
+	/** Google Gemini Flex inference tier (50% discount, variable queue latency).
+	 *  "off" (default) uses Standard billing; "background" applies Flex to
+	 *  background jobs/extraction/compaction/steers; "all" applies to every
+	 *  Google Gemini API request. */
+	googleFlexTier?: GoogleFlexTier;
 	/** Background-role model/thinking overrides (absent role = config pin). */
 	models?: Partial<Record<BackgroundModelRole, RoleModelOverride>>;
 	/** Tool toggles keyed by tool id (absent key = enabled). User-level
@@ -557,7 +568,7 @@ export interface UserSettings {
  *  prompts default off — hence their absence here. */
 export interface FactorySettings {
 	version: number;
-	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
+	agent: Required<Pick<AgentSettings, "workerRequestConcurrency" | "googleFlexTier">>;
 	general: Required<GeneralSettings>;
 	dictation: Required<DictationSettings>;
 	appearance: {
@@ -585,7 +596,7 @@ export interface FactorySettings {
 
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
-	agent: { workerRequestConcurrency: 8 },
+	agent: { workerRequestConcurrency: 8, googleFlexTier: "off" },
 	general: { autoUpdate: true },
 	dictation: { language: "en" },
 	appearance: {
@@ -780,6 +791,9 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	// Invalid disk values drop: absence resolves to 8, never a silent clamp.
 	if (typeof raw.workerRequestConcurrency === "number" && Number.isSafeInteger(raw.workerRequestConcurrency) && raw.workerRequestConcurrency > 0) {
 		out.workerRequestConcurrency = raw.workerRequestConcurrency;
+	}
+	if (isGoogleFlexTier(raw.googleFlexTier)) {
+		out.googleFlexTier = raw.googleFlexTier;
 	}
 	if (raw.models !== null && typeof raw.models === "object" && !Array.isArray(raw.models)) {
 		const models: Partial<Record<BackgroundModelRole, RoleModelOverride>> = {};

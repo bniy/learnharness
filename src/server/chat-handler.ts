@@ -75,8 +75,7 @@ import {
 	retryDrops,
 	type TurnInput,
 } from "../core/input-events.ts";
-import { steerDelivered } from "../core/contracts.ts";
-import type {CallUsage} from "../core/contracts.ts";
+import { isFlexUsage, steerDelivered, type CallUsage } from "../core/contracts.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -631,6 +630,7 @@ export async function handleChatInput(
 			cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
 			// Optional in pi's Usage — persisted as 0, never dropped.
 			reasoningTokens: usage.reasoning ?? 0,
+			...(isFlexUsage(usage) ? { serviceTier: "flex" as const } : {}),
 		});
 	};
 

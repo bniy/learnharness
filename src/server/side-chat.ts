@@ -3,7 +3,7 @@
  * Every main request captures new raw activity across all threads. Delivery
  * is append-only; a live helper never delays the teacher. */
 import { emit } from "../core/events.ts";
-import type { ChatRecord, SideChatMessage, SideChatThread } from "../core/contracts.ts";
+import { isFlexUsage, type ChatRecord, type SideChatMessage, type SideChatThread } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
 import { failedOutputCallIds, newMessageId, userFacingTextOf } from "../core/native-messages.ts";
 import {
@@ -216,6 +216,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 							inputTokens: result.usage.input, outputTokens: result.usage.output, cacheReadTokens: result.usage.cacheRead,
 							cacheWriteTokens: result.usage.cacheWrite, cacheWrite1hTokens: result.usage.cacheWrite1h ?? 0,
 							reasoningTokens: result.usage.reasoning ?? 0,
+							...(isFlexUsage(result.usage) ? { serviceTier: "flex" as const } : {}),
 						}] });
 					} catch { /* deleted session has no usage destination */ }
 				}

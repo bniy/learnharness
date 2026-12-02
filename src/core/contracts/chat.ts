@@ -176,6 +176,20 @@ export interface CallUsage {
 	cacheWrite1hTokens?: number;
 	/** The reasoning portion of the output tokens. */
 	reasoningTokens: number | undefined;
+	/** Billing tier when discounted from Standard catalog rates (e.g. Google Flex 0.5x). */
+	serviceTier?: "flex";
+}
+
+const FLEX_USAGE_KEY = Symbol.for("lh.google.flexUsage");
+const flexUsageGlobal = globalThis as typeof globalThis & { [FLEX_USAGE_KEY]?: WeakSet<object> };
+const flexUsageSet = flexUsageGlobal[FLEX_USAGE_KEY] ??= new WeakSet<object>();
+/** Transient identity only: keeps saved native messages unchanged while letting
+ *  usage collectors record serviceTier: "flex" on CallUsage entries. */
+export function markFlexUsage(usage: object | null | undefined): void {
+	if (usage && typeof usage === "object") flexUsageSet.add(usage);
+}
+export function isFlexUsage(usage: object | null | undefined): boolean {
+	return Boolean(usage && typeof usage === "object" && flexUsageSet.has(usage));
 }
 
 /** Usage for one native conversation-handler invocation, including user and

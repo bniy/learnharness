@@ -38,6 +38,7 @@ import {
 	type DisclosureKind,
 	type FactorySettings,
 	type GeneralSettings,
+	type GoogleFlexTier,
 	type DictationSettings,
 	type CompactionSettings,
 	type CustomModel,
@@ -84,6 +85,7 @@ export interface EffectiveSettings {
 	dictation: Required<DictationSettings>;
 	agent: {
 		workerRequestConcurrency: number;
+		googleFlexTier: GoogleFlexTier;
 		models: Record<BackgroundModelRole, EffectiveModelSpec | undefined>;
 		/** Delta map as stored — consumers resolve absent key → enabled. */
 		tools: Record<string, boolean>;
@@ -211,6 +213,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		},
 		agent: {
 			workerRequestConcurrency: agent.workerRequestConcurrency ?? FACTORY_SETTINGS.agent.workerRequestConcurrency,
+			googleFlexTier: agent.googleFlexTier ?? FACTORY_SETTINGS.agent.googleFlexTier,
 			models,
 			tools: agent.tools ?? {},
 			prompts: agent.prompts ?? {},

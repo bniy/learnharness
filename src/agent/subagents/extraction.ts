@@ -14,13 +14,14 @@ import {
 } from "../../core/settings.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
-import type {
-	AuditVerdicts,
-	CallUsage,
-	ChatRecord,
-	ExtractionRunUsage,
-	ExtractionStageUsage,
-	SessionFindings,
+import {
+	isFlexUsage,
+	type AuditVerdicts,
+	type CallUsage,
+	type ChatRecord,
+	type ExtractionRunUsage,
+	type ExtractionStageUsage,
+	type SessionFindings,
 } from "../../core/contracts.ts";
 import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
 import type { GraphStore } from "../../core/ports.ts";
@@ -790,6 +791,7 @@ export function callUsage(usage: Usage): CallUsage {
 		// Optional in pi's Usage (providers that never emit reasoning
 		// tokens leave it unset) — persisted as 0, never dropped.
 		reasoningTokens: usage.reasoning ?? 0,
+		...(isFlexUsage(usage) ? { serviceTier: "flex" as const } : {}),
 	};
 }
 

@@ -70,6 +70,7 @@ import {
 	isFileAccessFolder,
 	type AgentSettings,
 	type CompactionSettings,
+	type GoogleFlexTier,
 	type GraphSettings,
 	type ModelSlotName,
 	type ModelsSettings,
@@ -213,6 +214,12 @@ export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics
  *  explicit-off record stays visible as stored. Pure — exported for tests. */
 export function composeGraphTools(agent: AgentSettings | undefined, on: boolean): AgentSettings {
 	return { ...agent, graphTools: { enabled: on } };
+}
+
+/** Compose the Google Flex inference tier preference (off / background / all).
+ *  Pure — exported for tests. */
+export function composeGoogleFlexTier(agent: AgentSettings | undefined, tier: GoogleFlexTier): AgentSettings {
+	return { ...agent, googleFlexTier: tier };
 }
 
 /** Compose: one slot's model/thinking override. Empty model = absent
@@ -740,6 +747,23 @@ export function AgentSection({
 					);
 				})}
 				<ModelCatalogRefreshRow />
+				<SettingsRow
+					label="Google Flex tier"
+					hint="50% off Gemini API pricing using off-peak capacity (higher queue latency, 10m timeout)."
+					testid="google-flex-tier-row"
+				>
+					<SettingsSegmentedControl<GoogleFlexTier>
+						label="Google Flex tier"
+						options={[
+							{ value: "off", label: "Off" },
+							{ value: "background", label: "Background" },
+							{ value: "all", label: "All" },
+						]}
+						value={resolvedAgent.googleFlexTier}
+						testidPrefix="google-flex-tier"
+						onChange={(value) => { void onSectionChange(composeGoogleFlexTier(latestAgent.current, value)); }}
+					/>
+				</SettingsRow>
 				<SettingsRow
 					label="Concurrent worker requests"
 					hint="Maximum simultaneous background-worker model requests. Direct conversations are not limited."
