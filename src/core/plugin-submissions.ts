@@ -1,5 +1,5 @@
 /** Browser-safe learner submission contracts and immutable preparation boundaries. */
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ImageContent } from "./agent-types.ts";
 import type { LhMessage } from "./native-messages.ts";
 import type { PluginQuestionOccurrence, PluginQuestionSnapshot } from "./plugin-questions.ts";
 import type { PluginProblemSnapshot } from "./plugin-problems.ts";

@@ -29,7 +29,7 @@
  */
 
 import type { QuestionAnswerData } from "./question-core.ts";
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ImageContent } from "./agent-types.ts";
 import { validatePluginSubmissionImageArray, validatePluginSubmissionImages, type PluginSubmissionImages, type PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import type { LhMessage } from "./native-messages.ts";
 import {

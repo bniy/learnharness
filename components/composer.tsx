@@ -53,7 +53,6 @@ export function ChatSessionComposer({
 	onSend,
 	onStop,
 	sendAllowed,
-	dictationActive,
 	autoFocus,
 	inputRef,
 	onEscape,
@@ -69,7 +68,6 @@ export function ChatSessionComposer({
 	onSend: () => void;
 	onStop: () => void;
 	sendAllowed: boolean;
-	dictationActive: boolean;
 	autoFocus?: boolean;
 	inputRef?: React.RefObject<HTMLDivElement | null>;
 	onEscape?: () => void;
@@ -80,7 +78,7 @@ export function ChatSessionComposer({
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
-	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput);
+	const canSend = sendAllowed && (draft.trim().length > 0 || pendingInput);
 	const applyDraft = useCallback((next: string) => {
 		setDraft(next);
 		onChange(next);

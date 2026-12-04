@@ -70,16 +70,17 @@ import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
-import { stores, effectiveSettings } from "./stores.ts";
-import { resolveConversationSpec } from "../core/settings-resolution.ts";
-import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
+import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
-import type { Agent } from "@earendil-works/pi-agent-core";
+import type { Model } from "../core/agent-types.ts";
 
-/** Fires one server-side teacher turn: (chatId, input) → HTTP-ish status.
- *  Wave C: the input is the IDLE WAKE — every queued marker as the turn's
- *  input appends (the handler appends them natively under the wake's own
- *  turn claim; one composition for every turn). */
+/** Minimal interface for a live turn registered with the wake pipeline. */
+export interface LiveTurnHandle {
+	model: Model<any>;
+	steer: (message: LhMessage) => void;
+}
+
+/** Fires one server-side teacher turn: (chatId, input) → HTTP-ish status. */
 export type TurnRunner = (chatId: string, input: TurnInput) => Promise<number>;
 
 /** Re-runs a job's sub-agent loop (crash recovery for orphaned jobs). */
@@ -92,46 +93,23 @@ export function setPluginJobRecovery(recover: PluginJobRecovery): void {
 interface QueuedSteer {
 	steer: SteerMessage;
 	promise: Promise<void>;
-	/** Wake cargo remains owned here, but must not steer into its own run. */
 	waking?: boolean;
-	/** The constructed vehicle, once startup claims a turn. Until then only
-	 * the pump owns waking: an unrelated foreground settlement cannot free it. */
-	wakeAgent?: Agent;
-	/** A failed start waits for a learner run or process restart, not a timer. */
+	wakeAgent?: LiveTurnHandle;
 	deferred?: boolean;
 	resolve: () => void;
 	reject: (reason: Error) => void;
-	/** The live agent this marker was steered into (agent.steer) — set by
-	 *  the hand-off helper. Guards double-handoff (a re-pumped loop or a
-	 *  re-registered run must not re-queue what a run already holds) and is
-	 *  CLEARED at settlement for markers the dying run never injected. */
-	handedTo?: Agent;
+	handedTo?: LiveTurnHandle;
 }
 
 interface WakeState {
 	turnRunner?: TurnRunner;
 	respawn?: JobRespawn;
 	recoverPlugin?: PluginJobRecovery;
-	/** chatId → steers awaiting delivery, in arrival order. The single
-	 *  delivery registry (Wave C: the agent's own follow-up queue is a
-	 *  per-run VEHICLE, not the registry — settlement reconciles here). */
 	queues: Map<string, QueuedSteer[]>;
-	/** chatId → user-steered messages awaiting drain (composer steering,
-	 *  2026-10-03). Same deliver-or-requeue lifecycle as job markers: the
-	 *  live agent's steering queue is the VEHICLE, this is the registry —
-	 *  a steer stranded behind a question or an abort stays parked here
-	 *  and rides the chat's NEXT run (handOffEligible). */
 	userSteers: Map<string, UserSteerEntry[]>;
-	/** chatId → the agent of the CURRENTLY streaming turn (cleared at
-	 *  settlement, before settleSteers). The pump's live path hands
-	 *  markers to this agent's follow-up queue. */
-	liveAgents: Map<string, Agent>;
-	/** Chats whose pump loop is currently active (serialization per chat). */
+	liveAgents: Map<string, LiveTurnHandle>;
 	pumping: Set<string>;
-	/** Throttle bookkeeping for the stale-job sweep. */
 	lastSweepAt: number;
-	stopConnectionWatch?: () => void;
-	automaticDeferred: WeakSet<Agent>;
 }
 
 interface LhWakeGlobal {
@@ -140,7 +118,13 @@ interface LhWakeGlobal {
 
 function state(): WakeState {
 	const g = globalThis as typeof globalThis & LhWakeGlobal;
-	return (g.__lhWakePipeline ??= { queues: new Map(), liveAgents: new Map(), userSteers: new Map(), pumping: new Set(), lastSweepAt: 0, automaticDeferred: new WeakSet() });
+	return (g.__lhWakePipeline ??= {
+		queues: new Map(),
+		liveAgents: new Map(),
+		userSteers: new Map(),
+		pumping: new Set(),
+		lastSweepAt: 0,
+	});
 }
 
 /** chat-handler wires this at module init: its adapter around handleChatRequest. */
@@ -256,18 +240,13 @@ function queueSteer(chatId: string, steer: SteerMessage): QueuedSteer {
  *  beats the loop's synchronous start-poll drain and the marker rides the
  *  run's FIRST LLM call (the native equivalent of the old continuation
  *  coalescing). */
-export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean {
-	if (agent && state().automaticDeferred.has(agent)) return false;
-	const provider = agent?.state?.model?.provider ?? resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
-	return connectionBackgroundAllowed(provider);
+export function automaticFollowUpAllowed(_chatId: string, _agent?: LiveTurnHandle): boolean {
+	return true;
 }
 
-function handOffEligible(chatId: string, agent: Agent): void {
+function handOffEligible(chatId: string, agent: LiveTurnHandle): void {
 	const queue = state().queues.get(chatId);
-	// Keep automatic results in their owning registry. Never mix them into a
-	// foreground batch without express account consent. Learner steers below
-	// remain deliverable, including the first poll of an answer run.
-	if (automaticFollowUpAllowed(chatId, agent) && queue && queue.length > 0) {
+	if (queue && queue.length > 0) {
 		for (const entry of queue) {
 			if (!entry.waking && !entry.deferred && entry.handedTo !== agent && entry.steer.customType !== "probe-handoff") {
 				agent.steer(entry.steer);
@@ -275,10 +254,6 @@ function handOffEligible(chatId: string, agent: Agent): void {
 			}
 		}
 	}
-	// User steers (2026-10-03): same hand-off, any live run — a steer
-	// stranded behind a question or abort rides the chat's next run's
-	// first boundary. No probe-handoff exclusion: these are learner
-	// words, owed to whatever run is live.
 	const userQueue = state().userSteers.get(chatId);
 	if (userQueue && userQueue.length > 0) {
 		for (const entry of userQueue) {
@@ -290,13 +265,7 @@ function handOffEligible(chatId: string, agent: Agent): void {
 	}
 }
 
-/** The chat-handler registers the CURRENTLY STREAMING turn's agent BEFORE
- *  runPiTurn (the loop's start steering-poll drains synchronously inside
- *  that call — a later registration would miss it). Pending registry
- *  markers are steered into the run right here. The settle seam cannot
- *  beat the registration: settlement needs a streamed response, which
- *  never happens inside the constructor call. */
-export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = true, wakeSteerIds?: ReadonlySet<string>): void {
+export function registerLiveAgent(chatId: string, agent: LiveTurnHandle, allowDeferred = true, wakeSteerIds?: ReadonlySet<string>): void {
 	state().liveAgents.set(chatId, agent);
 	restorePendingDeliveries(chatId);
 	for (const entry of state().queues.get(chatId) ?? []) {
@@ -306,21 +275,15 @@ export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = 
 	handOffEligible(chatId, agent);
 }
 
-/** A parked user steer: the message plus the agent it was last handed to
- *  (the double-handoff guard — a reconcile keeps it only when its id
- *  never landed in the persisted record). */
 export interface UserSteerEntry {
 	message: LhMessage;
-	handedTo?: Agent;
+	handedTo?: LiveTurnHandle;
 }
 
-/** Async composer admission keeps the live agent private. Future chat settings
- * are deliberately irrelevant: this steer belongs to the captured live run.
- * Settling keeps the existing send fallback; replacements must never retarget. */
 export async function prepareAndSteerChat(chatId: string, input: UserSteerInput): Promise<"accepted" | "settled" | "stale"> {
 	const agent = state().liveAgents.get(chatId);
 	if (!agent) return "settled";
-	const model = agent.state.model;
+	const model = agent.model;
 	const session = stores.chatStore.getChat(chatId);
 	if (!model || !session) return "stale";
 	const policy = submissionImagePolicyKey({ model });
@@ -330,14 +293,10 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 	if (!currentSession || currentSession.createdAt !== session.createdAt || currentSession.kind !== session.kind) return "stale";
 	const current = state().liveAgents.get(chatId);
 	if (!current) return "settled";
-	if (current !== agent || current.state.model !== model || submissionImagePolicyKey({ model }) !== policy) return "stale";
-	// No await may separate the identity/policy check from this registry handoff.
+	if (current !== agent || current.model !== model || submissionImagePolicyKey({ model }) !== policy) return "stale";
 	return steerLiveChat(chatId, newUserSteer(text, id, images)) ? "accepted" : "settled";
 }
 
-/** Synchronous live handoff. The registry copy preserves the existing
- * memory-only stranding safety net: undelivered steers ride the next run.
- * No live agent means the caller may fall back to an ordinary send. */
 export function steerLiveChat(chatId: string, message: LhMessage): boolean {
 	const agent = state().liveAgents.get(chatId);
 	if (!agent) return false;
@@ -350,10 +309,6 @@ export function steerLiveChat(chatId: string, message: LhMessage): boolean {
 	return true;
 }
 
-/** TURN SETTLEMENT RECONCILIATION for user steers: delivered ids drop
- *  (the record holds them); undelivered stay parked for the next run.
- *  Memory-only by design (same tradeoff as job markers): a server
- *  restart drops parked steers — and the whole turn dies with it anyway. */
 export function reconcileUserSteers(chatId: string, persisted: readonly LhMessage[]): void {
 	const q = state().userSteers.get(chatId);
 	if (!q || q.length === 0) return;
@@ -363,42 +318,11 @@ export function reconcileUserSteers(chatId: string, persisted: readonly LhMessag
 	else state().userSteers.set(chatId, kept);
 }
 
-/** Clear the live agent at settlement — MUST run before settleSteers so the
- *  reconciliation's re-pump can never hand a marker to the dying agent. */
 export function unregisterLiveAgent(chatId: string): void {
-	const agent = state().liveAgents.get(chatId);
-	if (agent) state().automaticDeferred.delete(agent);
 	state().liveAgents.delete(chatId);
 }
 
-/** Restore exact registry objects after native drain but before dispatch.
- * The vehicle is disposable; result ownership/promises are not. */
-export function restoreUncommittedAutomatic(chatId: string, agent: Agent, automaticIds: ReadonlySet<string>, retainedIds: ReadonlySet<string>): void {
-	const s = state();
-	s.automaticDeferred.add(agent);
-	for (const entry of s.queues.get(chatId) ?? []) {
-		if (entry.handedTo === agent && automaticIds.has(entry.steer.id)) entry.handedTo = undefined;
-	}
-	agent.clearSteeringQueue();
-	for (const entry of s.userSteers.get(chatId) ?? []) {
-		if (!retainedIds.has(entry.message.id)) { agent.steer(entry.message); entry.handedTo = agent; }
-	}
-}
-
-/** TURN SETTLEMENT RECONCILIATION (Wave C): the handler calls this AFTER
- * unregisterLiveAgent, with the run's persisted messages. Two jobs:
- *
- *   - entries whose marker the run DELIVERED (in-run follow-up injection —
- *     their ids are in the persisted slice) resolve and acknowledge delivery;
- *   - entries handed to the dying run but never injected (the question
- *     stopper exited before the follow-up poll; an abort; a delivery that
- *     raced the final poll) return to PENDING (handedTo cleared) and the
- *     pump restarts — the idle wake delivers them once the gates open.
- *
- * This is what makes the live hand-off safe: pi owns no retry for a marker
- * stranded in a settled agent's queue, so the registry stays the truth and
- * the dead agent's copy is simply abandoned (GC'd with the agent). */
-export function settleSteers(chatId: string, persisted: { id?: string }[], failed = false, settledAgent?: Agent): void {
+export function settleSteers(chatId: string, persisted: { id?: string }[], failed = false, settledAgent?: LiveTurnHandle): void {
 	const queue = state().queues.get(chatId);
 	if (!queue || queue.length === 0) return;
 	const deliveredIds = new Set(persisted.map((m) => m.id).filter(Boolean));
@@ -629,26 +553,6 @@ async function pump(chatId: string): Promise<void> {
 		if (!parked && automaticFollowUpAllowed(chatId, state().liveAgents.get(chatId)) && q.some((e) => e.handedTo === undefined && !e.waking && !e.deferred)) void pump(chatId);
 	}
 }
-
-// Connection changes are the only wake for consent-deferred automatic work.
-// No retry timer, inference, or API-key fallback is started while consent is off.
-state().stopConnectionWatch?.();
-state().stopConnectionWatch = onSubscriptionChange(() => {
-	const s = state();
-	for (const [chatId, agent] of s.liveAgents) {
-		if (!isSubscriptionProvider(agent.state?.model?.provider) || automaticFollowUpAllowed(chatId, agent)) continue;
-		const consumed = new Set(agent.state.messages.map((m) => (m as { id?: string }).id));
-		const pending = (s.queues.get(chatId) ?? []).filter((entry) => entry.handedTo === agent && !consumed.has(entry.steer.id));
-		if (pending.length === 0) continue;
-		agent.clearSteeringQueue();
-		for (const entry of pending) entry.handedTo = undefined;
-		for (const entry of s.userSteers.get(chatId) ?? []) if (!consumed.has(entry.message.id)) entry.handedTo = undefined;
-		handOffEligible(chatId, agent); // only unconsumed learner input; never replay consumed steers
-	}
-	for (const chatId of s.queues.keys()) {
-		if (automaticFollowUpAllowed(chatId, s.liveAgents.get(chatId))) void pump(chatId);
-	}
-});
 
 function deferOrReject(chatId: string, entry: QueuedSteer, error: Error): void {
 	entry.waking = false;

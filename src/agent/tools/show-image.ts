@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentTool } from "../../core/agent-types.ts";
 import { serverExecute, type ImageFileResult } from "../tool-execute.ts";
 import { loadLearnerImage } from "./learner-image.ts";
 import type { ShowImageDetails } from "../../core/contracts.ts";

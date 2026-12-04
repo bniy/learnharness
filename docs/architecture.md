@@ -20,32 +20,32 @@ This reference describes the [repository source](README.md#about-these-docs). Se
 
 ## Conversations and turns
 
-A **conversation** is a durable `ChatRecord` with native `LhMessage[]`, settings, optional plan, and usage logs. Missing `kind` means teaching; `practice` selects the practitioner. An **engine** is the resolved Pi model, stream function, and thinking level. An application **turn** constructs a fresh native Pi `Agent` from saved history; it can make several model calls and execute tools. It is not an HTTP connection or a single generation.
+A **conversation** is a durable `ChatRecord` with native `LhMessage[]`, settings, optional plan, usage logs, and persisted `acpSessionId` / `acpAgent` metadata. Missing `kind` means teaching; `practice` selects the practitioner. Interactive turns run over **`agy acp`** (ACP v1 JSON-RPC over stdio) via [`src/agent/agy/`](../src/agent/agy/), with LearnHarness tools exposed over a token-authenticated loopback HTTP MCP bridge. Background workers and knowledge-graph extraction run headless via `agy -p --agent <role> --output-format stream-json`. See [Antigravity CLI backend](antigravity.md) for details.
 
 ```mermaid
 flowchart LR
     INPUT[Browser input] --> POST[POST /api/chat]
     POST --> SAVE[Validate and save input]
-    SAVE --> RUN[Server-owned Agent run]
+    SAVE --> RUN[Server-owned ACP turn]
     RECORD[ChatRecord] --> RUN
-    RUN --> ENGINE[PiEngine]
-    RUN --> TOOLS[Tools and background dispatch]
-    RUN --> SETTLE[Save output and usage]
+    RUN --> AGY[agy acp + Loopback MCP Bridge]
+    AGY --> TOOLS[LearnHarness tools & background dispatch]
+    RUN --> SETTLE[Save output, acpSessionId & usage]
     SETTLE --> RECORD
     RUN --> STREAM[Replay and live event stream]
     STREAM --> VIEW[SessionModel → projectView → UI]
 ```
 
-[`chat-handler.ts`](../src/server/chat-handler.ts) resolves readiness, waits for compaction, re-reads durable truth, and claims per-chat liveness. A competing turn gets **409**. Accepted input is saved before inference; subscription automatic inputs can instead remain staged until dispatch admission. The HTTP response acknowledges admission, while `GET /api/chats/:id/stream` carries replay/live events and a terminal state.
+[`chat-handler.ts`](../src/server/chat-handler.ts) verifies Antigravity CLI readiness and slot configuration, rejects legacy or missing-session read-only chats (`409 session_read_only`) without replaying transcripts, re-reads durable truth, and claims per-chat liveness. A competing turn gets **409**. Accepted input is saved before inference. The HTTP response acknowledges admission, while `GET /api/chats/:id/stream` carries replay/live events and a terminal state.
 
 The stored record has two projections:
 
-- [`toLlmMessages`](../src/core/native-messages.ts) strips app metadata, flattens model-facing markers, applies the active compaction cut, and repairs eligible interrupted tool pairs at the provider boundary.
-- [`projectView`](../src/core/view.ts) derives UI messages, question/problem docks, and artifacts. It is not the stored format or provider wire.
+- [`toLlmMessages`](../src/core/native-messages.ts) strips app metadata and formats model-facing markers where needed.
+- [`projectView`](../src/core/view.ts) derives UI messages, question/problem docks, and artifacts. It is not the stored format or wire protocol.
 
-Pi seeds the system prompt/tools at construction; that synthetic system message is not persisted. New turns therefore get current instructions. The app does not use the AI SDK's client-transcript replacement or `addToolOutput` loop.
+Context compaction and session memory are managed natively by `agy` inside each ACP session. When the Prober finishes with `probe_done`, LearnHarness evicts the Prober ACP session and starts a fresh `learnharness-teacher` ACP session seeded with the topic, graph context, and assessment summary.
 
-Settlement persists new native messages, plan snapshots, and usage, including partial output on abort. Failed input writes refuse inference; failed reply writes are surfaced before the terminal and do not masquerade as successful empty turns. Cleanup releases liveness. A memory-only failure notice can inform reattaching views without fabricating saved transcript content.
+Settlement persists new native messages, `acpSessionId`/`acpAgent`, plan snapshots, and usage, including partial output on abort. Failed input writes refuse inference; failed reply writes are surfaced before the terminal and do not masquerade as successful empty turns. Cleanup releases liveness. A memory-only failure notice can inform reattaching views without fabricating saved transcript content.
 
 ### Streaming and recovery
 
@@ -165,21 +165,21 @@ Chats and graph-family files have separate version guards; absent stamps read as
 
 `/api/chats/:id/stream` is a turn/view stream. `/api/events` is a separate window-level notification stream: an ephemeral, process-local signal to fetch canonical data. [`SERVER_EVENT_TYPES`](../src/core/events.ts) is the event vocabulary. Consumers debounce and refetch on reconnect; notifications have no durable replay. A live turn's terminal controls settlement adoption so a notification fetch does not overwrite partial state. Settlement signals the end of work, not proof of a successful disk write.
 
-## Host and providers
+## Host and Antigravity backend
 
-Packaged Electron launches a private standalone Next child on loopback, sets data/auth paths, and loads a sandboxed renderer. Its navigation/permission and credential transport guards are desktop boundaries, not web multi-user authentication. [Desktop releases](desktop-release.md) covers tracing/packaging checks.
+Packaged Electron launches a private standalone Next child on loopback, sets data paths, and loads a sandboxed renderer. Its navigation/permission guards are desktop boundaries, not web multi-user authentication. [Desktop releases](desktop-release.md) covers tracing/packaging checks.
 
-[`models.ts`](../src/agent/models.ts) composes Pi providers and app bridges. Strong/Cheap/Vision slots have no factory model pins. Sessions retain explicit choices; background roles resolve independently. Missing configuration/readiness refuses rather than silently choosing another provider.
+[`models.ts`](../src/agent/models.ts) and [`src/agent/agy/`](../src/agent/agy/) integrate exclusively with the unmodified official Google Antigravity CLI (`agy >= 1.5.14`). Strong/Cheap/Vision slots have no factory model pins. Sessions retain explicit choices; background roles resolve independently. Missing configuration/readiness refuses rather than silently choosing another model.
 
-API environment values override saved keys. Packaged subscription refresh credentials stay in Electron main; web/dev uses server-owned connection files. Subscription routes do not fall back to API billing. [Claude Code](claude-code.md) retains native CLI authentication/routing but bridges LearnHarness tools; [custom endpoints](custom-providers.md) bind authorization to URL/mode and resolve settings per operation. Neither route has inferred zero-dollar pricing. [Accounting](compaction-accounting.md) owns context/cache/cost semantics.
+LearnHarness never reads, stores, proxies, or rotates Antigravity OAuth tokens; authentication is owned entirely by `agy` for a single Google account. See [Antigravity CLI backend](antigravity.md) for full protocol and ToS Section 6 compliance details.
 
 ### File access and external services
 
 Read-only file tools default to the server user's home, not a selected project or app data root. Walk exclusions reduce noise; they are not access authority. Session attachments carry local paths rather than uploads.
 
-The **sensitive-path guard** refuses known private home locations, `.env` files, configured auth/subscription files, and recognized credential temporary files. It checks named/canonical paths and aliases; walks skip protected locations. It is path-based defense in depth, not a content scanner, sandbox, or allowed-folders setting. Other sensitive files and learning records can remain readable. See [`fs-shared.ts`](../src/agent/tools/fs-shared.ts).
+The **sensitive-path guard** refuses known private home locations, `.env` files, and recognized credential files. It checks named/canonical paths and aliases; walks skip protected locations. It is path-based defense in depth, not a content scanner, sandbox, or allowed-folders setting. Other sensitive files and learning records can remain readable. See [`fs-shared.ts`](../src/agent/tools/fs-shared.ts).
 
-File/PDF/visual images share image postprocessing. Search supports Tavily, Brave, Exa, Firecrawl, and hosted Ollama adapters; page fetching is independent and does not need a search key. Dictation mints short-lived tokens server-side and streams audio browser → Deepgram. These external effects are not isolated by a scratch data directory alone.
+File/PDF/visual images share image postprocessing. Web research runs through `agy`'s built-in `search_web` and `read_url_content` tools without external search API keys.
 
 ## Trusted local plugins (API v1)
 

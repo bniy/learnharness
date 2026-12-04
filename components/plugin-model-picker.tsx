@@ -1,17 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ThinkingLevel } from "@/src/core";
 import type { PluginModelPickerProps, PluginThinkingPickerProps } from "@/src/core";
 import { useModelCatalog } from "@/components/model-catalog";
 import { ModelPickerPill } from "@/components/model-picker-pill";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
-import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
+import { claimPluginInputFocus, isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { prettyModel } from "@/components/usage-format";
 import { THINKING_LABEL } from "@/components/thinking-default";
-import { claimPluginInputFocus } from "@/components/plugin-dictation";
 
 export type PickerCommand = { invoke(): void };
 type Extra = { onError?: (error: unknown) => void; commandRef?: RefObject<PickerCommand | null> };

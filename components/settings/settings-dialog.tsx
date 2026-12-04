@@ -40,7 +40,6 @@ import {
 	CURRENT_SETTINGS_VERSION,
 	resolveExpandByDefault,
 	type AppearanceSettings,
-	type CompactionSettings,
 	type DisclosureKind,
 	type GraphSettings,
 	type UserSettings,
@@ -52,21 +51,16 @@ import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { KeysSection } from "./keys-section.tsx";
+import { AgySection } from "./agy-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection } from "./plugins-section.tsx";
 import { PluginSettingsPage } from "./plugin-settings-page.tsx";
 import { usePlugins } from "@/components/plugins";
-import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
-import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 
-/** Owner (2026-09-20): hints earn their place — mechanics-explaining
- *  prose is out; only the keyboard note stays (storage location is a
- *  real question users ask). */
 const SECTIONS = [
-	{ id: "keys", label: "Providers", icon: KeyIcon },
+	{ id: "agy", label: "Antigravity", icon: KeyIcon },
 	{ id: "agent", label: "Agent", icon: BotIcon },
 	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
 	{ id: "graph", label: "Graph", icon: WaypointsIcon },
@@ -75,14 +69,7 @@ const SECTIONS = [
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
 
-/** `open(section?, row?)` — the optional ROW deep-links into the Keys
- *  section with that row unfolded (zero-keys wave: the dictation error's
- *  click lands on the Deepgram row). `row` is the KEY ID (the env-var
- *  name, e.g. DEEPGRAM_API_KEY — KeysSection's openRow state), not the
- *  row's testid. */
 const DialogContext = createContext<{ open: (section?: string, row?: string) => void }>({ open: () => {} });
-// Authority belongs to the persistent Settings host, not a particular field or
-// open/close lifetime: a delayed response must not roll back a newer ACK.
 interface SettingsWriteOrder {
 	issued: number;
 	acknowledged: number;
@@ -94,17 +81,13 @@ interface SettingsWriteOrder {
 	listeners: Set<(record: UserSettings, fileAccessError: string | null) => void>;
 }
 const newWriteOrder = (): SettingsWriteOrder => ({ issued: 0, acknowledged: 0, pendingWrites: 0, listeners: new Set() });
-// Settings runs on supported browsers that predate Promise.withResolvers.
 function settingsCompletion() {
 	let resolve!: () => void;
-	const promise = new Promise<void>(done => { resolve = done; });
+	const promise = new Promise<void>((done) => { resolve = done; });
 	return { promise, resolve };
 }
 const WriteOrderContext = createContext<RefObject<SettingsWriteOrder> | null>(null);
 
-/** AppShell-level mount: the sidebar row and the mod+, chord call this.
- *  `open(section)` lands the dialog on a specific section (the first-run
- *  setup flow deep-links to Keys when no provider key exists yet). */
 export function SettingsDialogProvider({
 	children,
 }: {
@@ -114,20 +97,25 @@ export function SettingsDialogProvider({
 	const layerId = useId();
 	const writeOrder = useRef(newWriteOrder());
 	const [show, setShow] = useState(false);
-	const [landOn, setLandOn] = useState<SectionId>("keys");
+	const [landOn, setLandOn] = useState<SectionId>("agy");
 	const [landOnRow, setLandOnRow] = useState<string | null>(null);
 	const [navigationRequest, setNavigationRequest] = useState(0);
-	const open = useCallback((section?: string, row?: string) => {
-		// Returning to this singleton is a bounded request, not a forced pop.
-		// Controlled layers may accept closure before React commits it.
-		if (interactions.getLayer(layerId) && interactions.popTo(layerId) !== "closed") return;
-		interactions.invalidateOpening();
-		setNavigationRequest(request => request + 1);
-		setLandOn(section ? section as SectionId : "keys");
-		setLandOnRow(row ?? null);
-		setShow(true);
-	}, [interactions, layerId]);
-	const close = useCallback((): CloseOutcome => { setShow(false); return "closed"; }, []);
+	const open = useCallback(
+		(section?: string, row?: string) => {
+			if (interactions.getLayer(layerId) && interactions.popTo(layerId) !== "closed") return;
+			interactions.invalidateOpening();
+			setNavigationRequest((request) => request + 1);
+			const normalized = section === "keys" ? "agy" : section;
+			setLandOn(normalized ? (normalized as SectionId) : "agy");
+			setLandOnRow(row ?? null);
+			setShow(true);
+		},
+		[interactions, layerId],
+	);
+	const close = useCallback((): CloseOutcome => {
+		setShow(false);
+		return "closed";
+	}, []);
 	useEffect(() => window.lh?.onOpenSettings?.((section) => open(section)), [open]);
 	useEffect(() => {
 		const onPluginSettings = (event: Event) => {
@@ -138,12 +126,20 @@ export function SettingsDialogProvider({
 		return () => window.removeEventListener("lh:open-plugin-settings", onPluginSettings);
 	}, [open]);
 	return (
-		<ChatGPTUIProvider><NativeSubscriptionUIProvider><WriteOrderContext.Provider value={writeOrder}><DialogContext.Provider value={{ open }}>
-			{children}
-			{show && (
-				<SettingsDialog onClose={close} initialSection={landOn} initialRow={landOnRow} navigationRequest={navigationRequest} layerId={layerId} />
-			)}
-		</DialogContext.Provider></WriteOrderContext.Provider></NativeSubscriptionUIProvider></ChatGPTUIProvider>
+		<WriteOrderContext.Provider value={writeOrder}>
+			<DialogContext.Provider value={{ open }}>
+				{children}
+				{show && (
+					<SettingsDialog
+						onClose={close}
+						initialSection={landOn}
+						initialRow={landOnRow}
+						navigationRequest={navigationRequest}
+						layerId={layerId}
+					/>
+				)}
+			</DialogContext.Provider>
+		</WriteOrderContext.Provider>
 	);
 }
 
@@ -181,19 +177,15 @@ function SettingsDialog({
  *  (portals render nothing under renderToStaticMarkup). */
 export function SettingsDialogBody({
 	onClose,
-	initialSection = "keys",
+	initialSection = "agy",
 	initialRow = null,
 	navigationRequest = 0,
 	renderFrame,
 }: {
 	onClose: () => void;
-	/** The runtime supplies the shared modal shell; standalone SSR retains the frame. */
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 	initialSection?: SectionId;
-	/** Repeated opens must retarget even when the requested section is unchanged. */
 	navigationRequest?: number;
-	/** The keys row to unfold on arrival (null = none). While-open
-	 *  retargets follow it exactly like initialSection below. */
 	initialRow?: string | null;
 }) {
 	const { onAppearanceChange } = useAppearance();
@@ -310,7 +302,7 @@ export function SettingsDialogBody({
 	 *  schema mistake caught by the validation surface). */
 	const write = useCallback(
 		async (
-			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction",
+			section: "general" | "agent" | "models" | "appearance" | "graph",
 			body: object,
 			confirms?: (stored: UserSettings) => boolean,
 		): Promise<boolean> => {
@@ -512,9 +504,9 @@ export function SettingsDialogBody({
 									/>
 								</SettingsSection>
 							)}
-							{active === "keys" && (
-								<SettingsSection title="Providers" testid="section-keys">
-									<KeysSection initialRow={initialRow ?? undefined} />
+							{active === "agy" && (
+								<SettingsSection title="Antigravity" testid="section-agy">
+									<AgySection />
 								</SettingsSection>
 							)}
 							{active === "agent" && (
@@ -527,17 +519,13 @@ export function SettingsDialogBody({
 										fileAccessError={fileAccessError}
 										models={record.models}
 										graph={record.graph}
-										compaction={record.compaction}
 										onModelsChange={(next: ModelsSettings) =>
 											void write("models", next)
 										}
 										onSectionChange={(next, confirms) =>
-											write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))
+											write("agent", next, confirms && ((stored) => confirms(stored.agent ?? {})))
 										}
 										onDeletePromptOverride={deletePromptOverride}
-										onCompactionChange={(next: CompactionSettings) =>
-											write("compaction", next)
-										}
 									/>
 								</SettingsSection>
 							)}

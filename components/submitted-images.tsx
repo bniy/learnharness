@@ -1,6 +1,6 @@
 "use client";
 
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ImageContent } from "@/src/core";
 import { useSessionMermaid } from "./session-overlay";
 
 // Use session prose metrics, not the compact labels surrounding thinking/images.

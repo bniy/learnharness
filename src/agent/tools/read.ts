@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import { Type } from "typebox";
-import type { Api, Model } from "@earendil-works/pi-ai";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { Api, Model } from "../../core/agent-types.ts";
+import type { AgentTool } from "../../core/agent-types.ts";
 import { serverExecute, type ImageFileResult } from "../tool-execute.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
 import { detectSupportedImageMimeTypeFromFile, processImage } from "../image-processing/index.ts";

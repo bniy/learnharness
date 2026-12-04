@@ -95,6 +95,15 @@ export interface ChatStore {
 	 *  side-chat service announces its own changes. Not conversation
 	 *  activity — updatedAt stays put. */
 	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null;
+	/** Persist Antigravity CLI ACP session identity / active role / read-only reason. */
+	saveAcpState?: (
+		id: string,
+		patch: {
+			acpSessionId?: string;
+			acpAgent?: "prober" | "teacher" | "practice";
+			readOnlyReason?: string;
+		},
+	) => void;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────

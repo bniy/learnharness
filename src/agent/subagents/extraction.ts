@@ -1,6 +1,5 @@
 import * as crypto from "node:crypto";
-import type { Usage } from "@earendil-works/pi-ai";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentTool, Usage } from "../../core/agent-types.ts";
 import { Type, type Static, type TSchema } from "typebox";
 import { toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
@@ -12,8 +11,8 @@ import {
 	type ModelSlotName,
 	type ProviderKeyMissing,
 } from "../../core/settings.ts";
-import type { PiEngine } from "../models.ts";
-import { runSubagent } from "./pi-run.ts";
+import type { SubagentEngine } from "./agy-run.ts";
+import { runSubagent } from "./agy-run.ts";
 import {
 	isFlexUsage,
 	type AuditVerdicts,
@@ -491,7 +490,7 @@ export function sourceDigest(graph: DerivedGraph, sourceId: string): string {
  *  anchor boundary: every submitted proposition's messageId must name
  *  one of them (validateSessionAnchors at the submit seam). */
 function runExtractor(
-	engine: PiEngine | undefined,
+	engine: SubagentEngine | undefined,
 	sourceId: string,
 	prompt: string,
 	existingIds: ReadonlySet<string>,
@@ -528,7 +527,7 @@ function runExtractor(
  *  the BASE wire (no messageId: notes have no passages, and a stray one
  *  is stripped at the fill seam). */
 function runNotesExtractor(
-	engine: PiEngine | undefined,
+	engine: SubagentEngine | undefined,
 	sourceId: string,
 	prompt: string,
 	existingIds: ReadonlySet<string>,
@@ -586,7 +585,7 @@ existing record's name and statement and adds the incoming wording as an alias w
  *  identical once attribution died). An agentic loop: graph-exploration
  *  tools plus the one submit call. */
 function runAuditor(
-	engine: PiEngine | undefined,
+	engine: SubagentEngine | undefined,
 	sourceId: string,
 	prompt: string,
 	signal: AbortSignal | undefined,
@@ -716,14 +715,14 @@ export function abortExtraction(chatId: string): boolean {
 export interface ExtractionModels {
 	/** Test seam: a scripted engine per stage — checked FIRST, ahead of the
 	 *  engineFor chain (production wires no direct values). */
-	extractor?: PiEngine;
-	auditor?: PiEngine;
+	extractor?: SubagentEngine;
+	auditor?: SubagentEngine;
 	/** Settings-resolved engine per role — the same slot treatment the
 	 *  job runner got, read FRESH per stage call (a settings PUT between
 	 *  stages lands). BYOK (owner, 2026-09-22): the chain (role override →
 	 *  slot → NOTHING) may end EMPTY → undefined; the front doors refuse
 	 *  with ModelsNotConfiguredError before any stage runs. */
-	engineFor?: (role: ModelRole) => PiEngine | undefined;
+	engineFor?: (role: ModelRole) => SubagentEngine | undefined;
 	/** Key-presence gate (provider-key interlude, 2026-09-25): given a
 	 *  stage engine's provider + the role's slot tier, the injected check
 	 *  returns the refusal envelope when the provider's key is missing
@@ -802,14 +801,14 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	// stage call server-side) — the job runner's exact treatment. undefined
 	// = the BYOK chain came up empty; the front-door guards turn that into
 	// an honest refusal.
-	const stageEngine = (role: ModelRole, override?: PiEngine): PiEngine | undefined =>
+	const stageEngine = (role: ModelRole, override?: SubagentEngine): SubagentEngine | undefined =>
 		override ?? deps.engineFor?.(role);
 	/** The per-need refusal guard: which slot tiers the pipeline's stages
 	 *  found unset (test values count as configured — they ARE engines),
 	 *  and whether a configured stage's provider key is gone (provider-key
 	 *  interlude, 2026-09-25) — both refuse BEFORE any batch runs. */
 	function refuseIfStagesUnready(): void {
-		const stages: readonly [ModelRole, PiEngine | undefined][] = [
+		const stages: readonly [ModelRole, SubagentEngine | undefined][] = [
 			["extractor", stageEngine("extractor", deps.extractor)],
 			["auditor", stageEngine("auditor", deps.auditor)],
 		];

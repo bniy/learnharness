@@ -1,11 +1,10 @@
-import type { ImageContent } from "@earendil-works/pi-ai";
-import type { PiEngine } from "../agent/models.ts";
+import type { ImageContent, Model } from "../core/agent-types.ts";
 import { detectSupportedImageMimeType, processImage } from "../agent/image-processing/index.ts";
 import { validatePluginSubmissionImageArray, validatePluginSubmissionImages, type PluginSubmissionImages } from "../core/plugin-submissions.ts";
 import { ChatInputError } from "../core/input-events.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "../core/plugin-submissions.ts";
 
-type ImageEngine = Pick<PiEngine, "model">;
+type ImageEngine = { model: Model<any> };
 
 /** Only admission policy, not a second provider/model resolver. The caller
  * supplies the actual engine it will dispatch (or the captured live model). */

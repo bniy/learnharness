@@ -55,7 +55,7 @@ export interface PracticeThinkingData {
 	/** Legacy records (pre 2026-10-05) carry the old two-lane flag; ignored. */
 	commit?: boolean;
 	text: string;
-	images?: readonly Readonly<import("@earendil-works/pi-ai").ImageContent>[];
+	images?: readonly Readonly<import("@/src/core").ImageContent>[];
 }
 
 export function ProblemCard({ part }: ArtifactPartProps) {

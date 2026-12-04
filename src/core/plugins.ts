@@ -1,8 +1,7 @@
 /** Plugin API v1. Browser-safe contracts; runtime code is trusted local code.
  * The portable SDK is type-only: use supplied context objects at runtime, not
  * runtime imports of these source helpers/constants or private host modules. */
-import type { AssistantMessage, AssistantMessageEvent, Context, SimpleStreamOptions, ToolResultMessage } from "@earendil-works/pi-ai";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentTool, SimpleStreamOptions, ToolResultMessage } from "./agent-types.ts";
 import type { TSchema } from "typebox";
 import type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
 import type { ModelCatalogResponse } from "./contracts/models.ts";
@@ -11,7 +10,7 @@ export type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
 export type { ModelCatalogResponse } from "./contracts/models.ts";
 export type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
 import type { ServerEvent } from "./events.ts";
-import type { PluginAgentService, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
+import type { PluginAgentService } from "./plugin-agents.ts";
 import type { PluginBackgroundMeta, PluginBackgroundTool, PluginWorkerService } from "./plugin-workers.ts";
 export type * from "./plugin-workers.ts";
 import type { PluginQuestionRenderer, PluginQuestionTypeDefinition } from "./plugin-questions.ts";
@@ -83,35 +82,18 @@ export interface PluginLearningData {
 	 * Host validation/version guards apply; unknown file names throw. */
 	readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
 }
-/** Host owns credentials and transport; plugins configure generation only. */
+/** Host owns credentials and transport; plugins configure worker/agent options only. */
 export type PluginInferenceOptions = Pick<SimpleStreamOptions,
 	| "temperature" | "maxTokens" | "cacheRetention" | "reasoning" | "thinkingBudgets" | "toolChoice"
 	| "timeoutMs" | "maxRetries" | "maxRetryDelayMs" | "metadata"
 >;
-export interface PluginInferenceRequest {
-	model: PluginModelSpec;
-	context: Context;
-	/** User-initiated work versus automatic/background work; existing connection policy applies. */
-	purpose: PluginCallPurpose;
-	options?: PluginInferenceOptions;
-	signal?: AbortSignal;
-}
-/** Host-authenticated model calls, which can incur cost. Explicit model/purpose and
- * existing consent/quota policy apply; no silent model or API-key fallback. Usage
- * is recorded under plugin data, not in a core chat. Activation abort scopes calls. */
+/** Host model-catalog discovery. Raw model proxy calls (`complete` / `stream`) are
+ * intentionally omitted on the Antigravity CLI backend to comply with Google Antigravity
+ * Terms of Service Section 6(b); plugins run tasks through `ctx.workers` or `ctx.agents`. */
 export interface PluginInference {
 	/** Return a detached last-known host catalog without refreshing accounts or
 	 * choosing a model. Rejects if unavailable or activation has been cancelled. */
 	catalog(): Promise<ModelCatalogResponse>;
-	/** Stream native assistant events for one request, not a managed tool loop.
-	 * Setup/validation failures throw during iteration; transport/error/abort states
-	 * can arrive as terminal native error events. Honor request.signal and inspect
-	 * the terminal message rather than treating partial text as success. */
-	stream(request: PluginInferenceRequest): AsyncIterable<AssistantMessageEvent>;
-	/** Consume a request and return its terminal native assistant message, including
-	 * error/aborted stopReason. Setup/validation failures can reject; a resolved
-	 * message is not necessarily successful. Caller/activation cancellation applies. */
-	complete(request: PluginInferenceRequest): Promise<AssistantMessage>;
 }
 export type PluginAgentKind = "prober" | "teacher" | "practice";
 /** Agent contributions are additive and apply to explicitly selected agent kinds. */

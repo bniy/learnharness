@@ -36,34 +36,19 @@ export { isValidSegmentPath } from "../core/prompt-segments.ts";
 // routes — server→agent is the lawful direction (chat-handler precedent).
 export { effectivePromptSegments, allSegmentPaths, readPromptOverride } from "../agent/prompt-segments.ts";
 
-// The auth/keys composition (auth-keys wave, 2026-09-19): the curated
-// key catalog + the env-reflecting store behind GET/PUT/DELETE /api/keys.
-// Importing this module runs the idempotent boot fill-gap — every consumer
-// keeps its plain process.env reads (that seam is the point).
-export * from "./keys.ts";
-export * from "./search.ts";
-export { authStore } from "../store/auth.ts";
+export * from "./agy.ts";
 export * from "./settings-body.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
 export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";
 export * from "./dismissal-park.ts";
-export * from "./compaction.ts";
 export { sideChats, createSideChatService, type SideChatService, type SideChatDeps, type SideStreamEvent } from "./side-chat.ts";
 export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from "./pi/ui-stream.ts";
 export * from "./observability.ts";
 export { abortPluginWorkerActivity } from "./plugin-worker-activity.ts";
 export * from "./model-catalog.ts";
-export { refreshModelCatalog } from "./remote-model-catalog.ts";
-export { refreshGoogleModelCatalog } from "./google-model-catalog.ts";
-export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
-export { sessionCost } from "./pricing.ts";
+export { sessionCost } from "../core/prices.ts";
 export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport } from "./plugins.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
-export { claudeCodeInstallationResponse } from "./claude-code.ts";
-// The custom endpoint module (registers into piModels() + probes for models).
-// No import side effects; the boot sync lives in stores.ts.
-export * from "./custom-provider.ts";
-export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";

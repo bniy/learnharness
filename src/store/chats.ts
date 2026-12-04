@@ -243,6 +243,22 @@ function updateSideChats(id: string, update: (threads: SideChatThread[]) => Side
 	return next;
 }
 
+function saveAcpState(
+	id: string,
+	patch: {
+		acpSessionId?: string;
+		acpAgent?: "prober" | "teacher" | "practice";
+		readOnlyReason?: string;
+	},
+): void {
+	const record = getChat(id);
+	if (!record) return;
+	if (patch.acpSessionId !== undefined) record.acpSessionId = patch.acpSessionId;
+	if (patch.acpAgent !== undefined) record.acpAgent = patch.acpAgent;
+	if (patch.readOnlyReason !== undefined) record.readOnlyReason = patch.readOnlyReason;
+	writeChat(record);
+}
+
 export const chatStore: ChatStore = {
 	createChat,
 	getChat,
@@ -256,4 +272,5 @@ export const chatStore: ChatStore = {
 	appendTurnUsage,
 	appendExtractionUsage,
 	updateSideChats,
+	saveAcpState,
 };

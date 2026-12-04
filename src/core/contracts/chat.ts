@@ -5,7 +5,7 @@
  * is owned outright by its stream — cross-domain schema changes go through
  * master. Pure types + protocol docs + tiny pure helpers. See docs/archive/vision.md.
  */
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ThinkingLevel } from "../agent-types.ts";
 import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
@@ -27,6 +27,15 @@ export interface ChatRecord {
 	createdAt: string;
 	updatedAt: string;
 	messages: LhMessage[];
+	/** Active Antigravity ACP session identifier (`session/new` / `session/resume`).
+	 *  Absent on legacy pre-agy records (rendered read-only, never replayed). */
+	acpSessionId?: string;
+	/** Which custom `agy` agent owns `acpSessionId` ("prober" | "teacher" | "practice"). */
+	acpAgent?: "prober" | "teacher" | "practice";
+	/** Set when the underlying `agy` ACP session was evicted/missing or belongs
+	 *  to a legacy Pi record; prevents further submissions while keeping the
+	 *  transcript, plan, and side chats readable. */
+	readOnlyReason?: string;
 	/** Session-local processed pictures; artifact records carry references only. */
 	imageSnapshots?: Record<string, ImageSnapshot>;
 	/** The session's kind; an absent field reads as teach. */
@@ -64,8 +73,7 @@ export const CURRENT_CHAT_VERSION = 2;
 export interface ChatSettings {
 	/** Explicit provider-qualified model coordinates from the host catalog. */
 	model?: { provider: string; id: string };
-	/** pi thinking level — must be in the chosen model's supported list
-	 *  (getSupportedThinkingLevels; enforced by the settings route). */
+	/** Effort/thinking level — must be in the chosen model's supported list. */
 	thinkingLevel?: ThinkingLevel;
 }
 
@@ -156,6 +164,8 @@ export interface SideChatThread {
 	open: boolean;
 	createdAt: string;
 	messages: SideChatMessage[];
+	/** Antigravity ACP session id for this side thread (`learnharness-side-chat`). */
+	acpSessionId?: string;
 	/** Compatibility snapshot retained when reading records that use a one-shot
 	 * context cutoff. Current delivery uses immutable native update entries. */
 	contextSnapshot?: SideChatMessage[];

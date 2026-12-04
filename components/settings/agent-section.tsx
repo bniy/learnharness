@@ -48,8 +48,6 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CacheRetention } from "@earendil-works/pi-ai";
-import { CacheRetentionMenu, cacheRetentionLabel } from "./cache-retention-menu.tsx";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
@@ -63,26 +61,18 @@ import { PromptSegmentDialog, type PromptDeleteOutcome, type PromptSaveOutcome }
 import { PromptSegmentRow, promptSegmentName } from "./prompt-segment-row";
 import type React from "react";
 import {
-	COMPACTION_THRESHOLD_FLOOR,
 	MODEL_SLOTS,
-	SEARCH_ENGINES,
 	resolveSettings,
 	isFileAccessFolder,
 	type AgentSettings,
-	type CompactionSettings,
-	type GoogleFlexTier,
 	type GraphSettings,
 	type ModelSlotName,
 	type ModelsSettings,
-	type SearchEngineId,
 } from "@/src/core";
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ThinkingLevel } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
-import { cn } from "@/lib/utils";
 import { SettingsGroup, SettingsRow, SettingsMenuTrigger, SettingsSegmentedControl, Toggle, CommitInput } from "./controls.tsx";
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
-import { ChatGPTBackgroundAccess } from "./chatgpt-connection";
-import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
 
 /** One slot's display identity — the tier's roster as the row hint rides
  *  with the resolved default (owner: the hint ALWAYS names the default). */
@@ -100,7 +90,7 @@ const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | 
 	pending: "Refreshing…",
 	updated: "Model catalog updated.",
 	unchanged: "No catalog changes found.",
-	"no-providers": "No configured providers support catalog refresh.",
+	"no-providers": "Sign in to Antigravity CLI to load models.",
 	failed: "Could not refresh. Your current catalog is still available.",
 };
 
@@ -114,7 +104,7 @@ function ModelCatalogRefreshRow() {
 	}
 	return <SettingsRow label="Model catalog" testid="model-catalog-refresh-row" hint={
 		<span role="status" className={state === "failed" ? "text-destructive" : undefined}>
-			{state ? CATALOG_REFRESH_MESSAGES[state] : "Check Pi for new models"}
+			{state ? CATALOG_REFRESH_MESSAGES[state] : "Refresh Antigravity CLI model catalog"}
 		</span>
 	}>
 		<Button type="button" variant="outline" size="icon-sm" aria-label="Refresh model catalog" title="Refresh model catalog" aria-busy={pending}
@@ -216,12 +206,6 @@ export function composeGraphTools(agent: AgentSettings | undefined, on: boolean)
 	return { ...agent, graphTools: { enabled: on } };
 }
 
-/** Compose the Google Flex inference tier preference (off / background / all).
- *  Pure — exported for tests. */
-export function composeGoogleFlexTier(agent: AgentSettings | undefined, tier: GoogleFlexTier): AgentSettings {
-	return { ...agent, googleFlexTier: tier };
-}
-
 /** Compose: one slot's model/thinking override. Empty model = absent
  *  override (Default — falls to the factory pin); empty thinking = the
  *  tier keeps its resolved thinking budget. Per-field independence, same
@@ -240,34 +224,10 @@ export function composeSlotModel(
 		return next;
 	}
 	next[slot] = {
-		...(prev?.cacheRetention !== undefined ? { cacheRetention: prev.cacheRetention } : {}),
 		...(provider && id ? { model: { provider, id } } : prev?.model ? { model: prev.model } : {}),
 		...(thinking ? { thinkingLevel: thinking as ThinkingLevel } : {}),
 	};
 	return next;
-}
-
-/** Retention is slot-only; selecting Pi default removes the field entirely. */
-export function composeSlotCacheRetention(models: ModelsSettings | undefined, slot: ModelSlotName, value: CacheRetention | undefined): ModelsSettings {
-	const next = { ...models?.[slot] };
-	if (value === undefined) delete next.cacheRetention;
-	else next.cacheRetention = value;
-	return { ...models, [slot]: next };
-}
-
-/** Compose: the search-engine preference. null = the explicit pin is
- *  REMOVED (auto-activation takes over — the schema's resting state).
- *  Pure — exported for tests. */
-export function composeSearchEngine(
-	agent: AgentSettings | undefined,
-	engine: SearchEngineId | null,
-): AgentSettings {
-	if (engine === null) {
-		if (!agent?.search) return { ...agent };
-		const { search: _drop, ...rest } = agent;
-		return { ...rest } as AgentSettings;
-	}
-	return { ...agent, search: { engine } };
 }
 
 /** Prompt sections in display order; Shared is deduplicated and last. */
@@ -373,11 +333,9 @@ export function AgentSection({
 	fileAccessError,
 	models,
 	graph,
-	compaction,
 	onSectionChange,
 	onDeletePromptOverride,
 	onModelsChange,
-	onCompactionChange,
 }: {
 	agent: AgentSettings | undefined;
 	fileAccessError?: string | null;
@@ -387,28 +345,18 @@ export function AgentSection({
 	 *  master switch (graph.enabled off dims + disables the row; the
 	 *  effective gate is server-side, per-turn fresh). */
 	graph: GraphSettings | undefined;
-	/** The `compaction` section — its own PUT (the threshold is engine
-	 *  behavior, not an agent-section key; owner round 14, Agent tab). */
-	compaction: CompactionSettings | undefined;
 	/** Writes the composed WHOLE agent section (replace-PUT discipline). */
 	onSectionChange: (next: AgentSettings, confirms?: (stored: AgentSettings) => boolean) => boolean | Promise<boolean>;
 	/** Order the override DELETE against Settings' full-record acknowledgements. */
 	onDeletePromptOverride?: (path: string, remove: () => Promise<boolean>) => Promise<PromptDeleteOutcome>;
 	/** Writes the composed models section (slots — replace-PUT discipline). */
 	onModelsChange: (next: ModelsSettings) => void;
-	/** Writes the whole compaction section (replace-PUT discipline). */
-	onCompactionChange: (next: CompactionSettings) => boolean | Promise<boolean>;
 }) {
 	const { catalog: body, failed: catalogFailed, refresh: refreshCatalog } = useModelCatalog();
 	const catalog = body?.models;
 	const slots = body?.slots;
-	/** The live search state (/api/search) — the row's reason line. */
 	const [folderInput, setFolderInput] = useState("");
 	const [folderError, setFolderError] = useState<string | null>(null);
-	const [search, setSearch] = useState<{ available: boolean; engine: string | null; reason: string } | null>(null);
-	/** Which search engines have a key (/api/keys) — the no-keys-anywhere
-	 *  state grays the row; per-engine marks ride the menu rows. */
-	const [engineKeys, setEngineKeys] = useState<Partial<Record<SearchEngineId, boolean>>>({});
 	const [prompts, setPrompts] = useState<PromptView | null>(null);
 	const [promptListStatus, setPromptListStatus] = useState<"loading" | "ready" | "failed">("loading");
 	const promptRead = useRef<AbortController | null>(null);
@@ -418,27 +366,12 @@ export function AgentSection({
 	const [switchPending, setSwitchPending] = useState(false);
 	const switchingPrompt = useRef(false);
 	const [switchError, setSwitchError] = useState<string | null>(null);
-	/** One open dropdown for the whole section: which slot (or the search
-	 *  row), which kind. */
-	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
-	const [advancedModels, setAdvancedModels] = useState(false);
+	/** One open dropdown for the whole section: which slot, which kind. */
+	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName; kind: "model" | "thinking" } | null>(null);
 	const [workerConcurrencyError, setWorkerConcurrencyError] = useState<string | null>(null);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
 	const interactions = useInteractionLayers();
 
-	const refreshSearch = () =>
-		fetch("/api/search")
-			.then((r) => r.json())
-			.then((body: { available: boolean; engine: string | null; reason: string }) => setSearch(body))
-			.catch(() => setSearch(null));
-
-	/** Re-read the prompt-segment view — the signal seam for the
-	 *  2026-09-26 state-echo fix: the view's `enabled` flags DERIVE from
-	 *  the settings record's agent switches (the toggle's truth lives
-	 *  here, not in the `agent` prop), so an agent-section write must
-	 *  re-read it or the toggle keeps painting its pre-write state until
-	 *  a remount. Ignore out-of-order reads and retain the last good view
-	 *  if a refresh fails. */
 	const readPrompts = useCallback(async (background = false) => {
 		promptRead.current?.abort();
 		const request = new AbortController();
@@ -456,48 +389,19 @@ export function AgentSection({
 		}
 	}, []);
 
-	// The shared catalog seeds the first frame and refreshes per mount and
-	// keys/models signal. Settings props still own saved selections/levels.
 	useSettingsSaved((section) => {
-		// THE state-echo root cause: the prompt switches write through the
-		// agent section, but this view (the toggles' truth) never re-read —
-		// the settings-saved law (every reader re-reads) was missing this
-		// one reader.
 		if (section === "agent" && !switchingPrompt.current) void readPrompts();
 	});
 
 	useEffect(() => {
 		void readPrompts();
-		fetch("/api/keys")
-			.then((r) => r.json())
-			.then((body: { keys: { id: string; present: boolean }[] }) => {
-				const present: Partial<Record<SearchEngineId, boolean>> = {};
-				for (const { id, envVar } of SEARCH_ENGINES) {
-					present[id] = body.keys.some((k) => k.id === envVar && k.present);
-				}
-				setEngineKeys(present);
-			})
-			.catch(() => {});
 		return () => promptRead.current?.abort();
 	}, [readPrompts]);
 
-	// The reason line re-reads /api/search AFTER an engine write lands —
-	// the write updates the `agent` prop (the dialog's record mirror), so
-	// keying on the pin avoids the race where the fetch beat the PUT and
-	// the hint contradicted the trigger it sits under.
-	useEffect(() => {
-		refreshSearch();
-	}, [agent?.search?.engine]);
-
-	// The dropdown contract (the chat model selector's, mirrored): any
-	// click outside the open menu — or an Esc — closes it. Esc is CLAIMED
-	// with stopPropagation so the settings dialog behind does NOT also
-	// close. A pointerdown on the backdrop is left for the dialog (its own
-	// click closes everything); a click inside the dialog just closes us.
 	useEffect(() => {
 		if (openMenu === null) return;
 		const onPointerDown = (e: PointerEvent) => {
-			const testid = openMenu.target === "search" ? "search-engine-menu" : `slot-${openMenu.kind}-menu-${openMenu.target}`;
+			const testid = `slot-${openMenu.kind}-menu-${openMenu.target}`;
 			if (!interactions.isElementEligible(document.querySelector<HTMLElement>(`[data-testid="${testid}"]`))) return;
 			const target = e.target as Node;
 			if (menuAnchorRef.current?.contains(target)) return;
@@ -505,7 +409,6 @@ export function AgentSection({
 			if (target instanceof Element && target.closest('[role="dialog"]')) {
 				setOpenMenu(null);
 			}
-			// else: outside the dialog — the dialog's own close handles it.
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
@@ -573,49 +476,11 @@ export function AgentSection({
 		return outcome;
 	}
 
-		/** The search-engine menu row — label + the quiet live-key mark. */
-	const engineOption = (
-		id: SearchEngineId | "auto",
-		label: string,
-		active: boolean,
-		live: boolean | null,
-		onPick: () => void,
-	) => (
-		<button
-			key={id}
-			type="button"
-			data-testid={`engine-option-${id}`}
-			onClick={onPick}
-			className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${
-				active ? "bg-muted/60 text-card-foreground" : "text-card-foreground"
-			}`}
-		>
-			<span>{label}</span>
-			<span className="text-muted-foreground">
-				{live === null ? (active && <span aria-hidden>✓</span>) : live ? <span aria-hidden>✓ key</span> : <span aria-hidden>· no key</span>}
-			</span>
-		</button>
-	);
-
-
-	// Resolved through the SAME core resolver the server's effective
-	// settings use (the GraphSection precedent): the hint and placeholder
-	// report exactly the number the trigger waits for.
 	const resolvedAgent = resolveSettings(agent === undefined ? null : { version: 1, agent }).agent;
-	const resolvedCompaction = resolveSettings(
-		compaction === undefined ? null : { version: 1, compaction },
-	).compaction;
 
 	return (
 		<>
 			<SettingsGroup label="Models" testid="group-models">
-				<button
-					type="button"
-					data-testid="models-advanced"
-					aria-expanded={advancedModels}
-					onClick={() => { setAdvancedModels(!advancedModels); setOpenMenu(null); }}
-					className="mb-1 self-start text-xs text-muted-foreground hover:text-foreground"
-				>{advancedModels ? "Hide advanced settings" : "Show advanced settings"}</button>
 				{catalogFailed && <p role="alert" className="text-xs text-error">Model catalog could not be loaded. Check the connection and retry. <button type="button" className="underline" onClick={refreshCatalog}>Retry</button></p>}
 				{MODEL_SLOTS.map((slot) => {
 					const override = models?.[slot];
@@ -646,9 +511,8 @@ export function AgentSection({
 							    span holding BOTH triggers of the open menu. */}
 							<span
 								ref={thisMenuOpen ? menuAnchorRef : undefined}
-								className={`relative flex items-center gap-2 ${advancedModels ? "shrink-0" : ""}`}
+								className="relative flex items-center gap-2"
 							>
-								{slot !== "strong" && <><ChatGPTBackgroundAccess provider={coord?.provider} /><NativeSubscriptionBackgroundAccess provider={coord?.provider} /></>}
 								<MenuTrigger
 									value={modelId ? prettyModel(modelId) : ""}
 									hint={modelId ? `${provider}:${modelId}` : undefined}
@@ -671,28 +535,6 @@ export function AgentSection({
 									onClick={() => setOpenMenu(thisMenuOpen === "thinking" ? null : { target: slot, kind: "thinking" })}
 									widthClass="w-20"
 								/>
-								{advancedModels && <MenuTrigger
-									value={cacheRetentionLabel(override?.cacheRetention)}
-									emptyLabel="Cache: default"
-									ariaLabel={`${SLOT_META[slot].label} cache retention`}
-									testid={`slot-cache-${slot}`}
-									open={thisMenuOpen === "cache"}
-									disabled={!override?.model}
-									onClick={() => setOpenMenu(thisMenuOpen === "cache" ? null : { target: slot, kind: "cache" })}
-									widthClass="w-40"
-								/>}
-								{advancedModels && thisMenuOpen === "cache" && <MenuShell
-									preferredSide="down"
-									anchorTestid={`slot-cache-${slot}`}
-									testid={`slot-cache-menu-${slot}`}
-									onClose={() => { setOpenMenu(null); return "closed"; }}
-									menuClass="flex w-80 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
-								>
-									<CacheRetentionMenu value={override?.cacheRetention} onPick={(value) => {
-										onModelsChange(composeSlotCacheRetention(models, slot, value));
-										setOpenMenu(null);
-									}} />
-								</MenuShell>}
 								{thisMenuOpen === "model" && (
 									<MenuShell
 										preferredSide="down"
@@ -716,7 +558,7 @@ export function AgentSection({
 											}}
 											footer={
 												catalog && catalog.length === 0
-													? "No models — add a provider key in Keys"
+													? "No models — sign in to Antigravity in Settings"
 													: "Runs every agent of this tier"
 											}
 										/>
@@ -747,23 +589,6 @@ export function AgentSection({
 					);
 				})}
 				<ModelCatalogRefreshRow />
-				<SettingsRow
-					label="Google Flex tier"
-					hint="50% off Gemini API pricing using off-peak capacity (higher queue latency, 10m timeout)."
-					testid="google-flex-tier-row"
-				>
-					<SettingsSegmentedControl<GoogleFlexTier>
-						label="Google Flex tier"
-						options={[
-							{ value: "off", label: "Off" },
-							{ value: "background", label: "Background" },
-							{ value: "all", label: "All" },
-						]}
-						value={resolvedAgent.googleFlexTier}
-						testidPrefix="google-flex-tier"
-						onChange={(value) => { void onSectionChange(composeGoogleFlexTier(latestAgent.current, value)); }}
-					/>
-				</SettingsRow>
 				<SettingsRow
 					label="Concurrent worker requests"
 					hint="Maximum simultaneous background-worker model requests. Direct conversations are not limited."
@@ -899,95 +724,6 @@ export function AgentSection({
 						</div>
 					);
 				})()}
-				{(() => {
-					const engine = agent?.search?.engine ?? null;
-					const anyKey = SEARCH_ENGINES.some(({ id }) => engineKeys[id] === true);
-					const open = openMenu?.target === "search";
-					return (
-						<SettingsRow
-							label="Search engine"
-							hint={search?.reason ?? undefined}
-							testid="search-engine-row"
-							dimmed={!anyKey}
-						>
-							<span ref={open ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
-								<MenuTrigger
-									value={SEARCH_ENGINES.find(({ id }) => id === engine)?.label ?? ""}
-									emptyLabel="Automatic"
-									ariaLabel="Search engine"
-									testid="search-engine-trigger"
-									open={open}
-									onClick={() => setOpenMenu(open ? null : { target: "search", kind: "engine" })}
-									widthClass="min-w-20"
-									disabled={!anyKey}
-								/>
-								{open && (
-									<MenuShell
-										preferredSide="down"
-											anchorTestid="search-engine-trigger"
-										testid="search-engine-menu"
-										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
-									>
-										{engineOption("auto", "Automatic", engine === null, null, () => {
-											onSectionChange(composeSearchEngine(agent, null));
-											setOpenMenu(null);
-										})}
-										{SEARCH_ENGINES.map(({ id, label }) =>
-											engineOption(id, label, engine === id, engineKeys[id] ?? false, () => {
-												onSectionChange(composeSearchEngine(agent, id));
-												setOpenMenu(null);
-											}),
-										)}
-									</MenuShell>
-								)}
-							</span>
-						</SettingsRow>
-					);
-				})()}
-			</SettingsGroup>
-
-			<SettingsGroup label="Context" testid="group-context">
-				<SettingsRow
-					label="Compaction threshold"
-					hint={`${resolvedCompaction.thresholdTokens} tok`}
-					testid="compaction-row-threshold"
-				>
-					<CommitInput
-						type="number"
-						value={String(compaction?.thresholdTokens ?? "")}
-						placeholder={String(resolvedCompaction.thresholdTokens)}
-						ariaLabel="compaction threshold"
-						testid="input-compaction-threshold"
-						onCommit={(v) => {
-							// Empty = factory default (the budget row's discipline):
-							// absence is the unset for numbers.
-							if (v === "") {
-								return onCompactionChange({ ...compaction, thresholdTokens: undefined });
-							}
-							const n = Number(v);
-							if (!Number.isFinite(n) || n <= 0) return false; // bad input: no write
-							// Mirror the server floor (anti-churn: each compaction
-							// keeps a ~20k-token tail); no ceiling — the effective
-							// trigger is min(threshold, contextWindow − 16k) anyway.
-							return onCompactionChange({
-								...compaction,
-								thresholdTokens: Math.max(COMPACTION_THRESHOLD_FLOOR, Math.round(n)),
-							});
-						}}
-					/>
-				</SettingsRow>
-				<SettingsRow
-					label="Include reasoning in token estimates (OpenAI Responses only)"
-					hint="Use saved output-token usage to account for replayed reasoning on matching OpenAI Responses models. Off uses the original text-based estimate."
-					testid="compaction-row-reasoning"
-				>
-					<Toggle
-						label="Include reasoning in token estimates (OpenAI Responses only)"
-						checked={resolvedCompaction.includeReasoning}
-						onChange={(includeReasoning) => onCompactionChange({ ...compaction, includeReasoning })}
-					/>
-				</SettingsRow>
 			</SettingsGroup>
 
 			<SettingsGroup label="System prompts" testid="group-prompts">

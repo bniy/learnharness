@@ -1,54 +1,29 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { PathInput } from "@/components/path-input";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 
-/**
- * The reading-thinking field (owner design 2026-10-03, "two questions per
- * teaching unit"): a quiet textarea for thinking WHILE READING the
- * teaching prose — the same transfer channel the question dock's "Your
- * thinking" gives the answer, opened one phase earlier. It mounts while a
- * teach-phase check waits behind its reveal (the same cue that collapses
- * the check), rides the check answer as the SEPARATE `readingThinking`
- * channel (never conflated with the quiz thinking), and disappears with
- * the question.
- *
- * Dictation: while the check sits UNREVEALED this field is the primary
- * target (the dock releases its claim — dictated reading-thoughts land
- * here, not in the hidden quiz field); once the learner reveals the
- * check, the dock reclaims and this field is plain typing.
- */
 export function ReadingThinkingField({
 	value,
 	revision,
 	onChange,
 	onEscape,
 	onOpen,
-	claim,
 	inputRef,
 }: {
 	value: string;
 	revision: number;
 	onChange: (v: string) => void;
-	/** Esc in the field stops dictation (threaded from the page's hook). */
 	onEscape?: () => void;
-	/** The check waits CLOSED — Enter opens it (owner, keyboard round
-	 *  2026-10-06). The caller finishes any live dictation FIRST (the
-	 *  flush lands here — the field is the live claim), then reveals.
-	 *  Absent = the check is open: Enter keeps the dumping convention. */
 	onOpen?: () => void;
-	/** Primary dictation claim — true while the check is behind its reveal. */
-	claim: boolean;
+	claim?: boolean;
 	inputRef?: RefObject<HTMLDivElement | null>;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const [draft, setDraft] = useState(value);
-	// Appends may arrive back-to-back before React commits. Like Chat's
-	// submit mirror, this ref includes every edit synchronously.
 	const draftRef = useRef(value);
 	useLayoutEffect(() => { draftRef.current = value; setDraft(value); }, [revision, value]);
 	const applyDraft = useCallback((next: string) => {
@@ -56,10 +31,6 @@ export function ReadingThinkingField({
 		setDraft(next);
 		onChange(next);
 	}, [onChange]);
-	useDictationTarget(
-		useCallback((text: string) => applyDraft(joinDictation(draftRef.current, text)), [applyDraft]),
-		claim,
-	);
 	return (
 		<div
 			data-testid="reading-thinking-field"

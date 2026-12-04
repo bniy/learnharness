@@ -12,27 +12,23 @@
  */
 
 import path from "node:path";
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ThinkingLevel } from "../core/agent-types.ts";
 import { isHexColor, type ChatSettings } from "../core";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
 import type {
 	AgentSettings,
+	AgySettings,
 	AppearanceSettings,
 	BackgroundModelRole,
-	CompactionSettings,
-	CustomModelOverride,
 	DisclosureKind,
 	GeneralSettings,
-	DictationSettings,
 	GraphSettings,
 	ModelsSettings,
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, GOOGLE_FLEX_TIERS, isGoogleFlexTier, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
-import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
-import { isDictationLanguage } from "../core/dictation.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
@@ -66,18 +62,8 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 		}
 		settings.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
 	}
-	// Wave 7 killed the graph-context injection (owner: zero configuration
-	// beyond chat models — the prober reads its map through tools now); its
-	// budget dial is gone with it. A stale client sending the old key has
-	// it silently dropped here (forward-compatible, like any unknown key).
 	return { ok: true, settings };
 }
-
-// ─── Section parsers (settings-storage wave, 2026-09-19) ────────────────────
-// One parser per settings.json section; the route maps the URL section to
-// its parser via SETTINGS_SECTIONS below. Same discipline as
-// parseSettingsBody: strict on every known field (a bad type/shape is a
-// 400, never a silent clamp/drop), unknown keys dropped.
 
 function asRecord(body: unknown): Record<string, unknown> | null {
 	if (!body || typeof body !== "object" || Array.isArray(body)) return null;
@@ -98,13 +84,17 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 	return { ok: true, settings };
 }
 
-/** claudeCode: explicit app-wide opt-in. Empty section resets to off. */
-export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
+/** agy: { binaryOverride?: string | null } */
+export function parseAgySettingsBody(body: unknown): SettingsBodyResult<AgySettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	if (raw.enabled === undefined) return { ok: true, settings: {} };
-	if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
-	return { ok: true, settings: { enabled: raw.enabled } };
+	if (raw.binaryOverride === undefined) return { ok: true, settings: {} };
+	if (raw.binaryOverride === null) return { ok: true, settings: { binaryOverride: null } };
+	if (typeof raw.binaryOverride !== "string") {
+		return { ok: false, error: "binaryOverride must be a string or null" };
+	}
+	const trimmed = raw.binaryOverride.trim();
+	return { ok: true, settings: { binaryOverride: trimmed || null } };
 }
 
 /** agent.models: only the six known background roles; each override's
@@ -149,9 +139,7 @@ function parseBooleanMap(value: unknown, field: string): { map?: Record<string, 
 	return { map: out };
 }
 
-/** agent: { workerRequestConcurrency?, models?, tools?, prompts? } — model/thinking validity against
- *  the catalog is checked by the route (validateChatSettings discipline);
- *  prompt switch-on membership is checked by the route (needs the store). */
+/** agent: { workerRequestConcurrency?, models?, tools?, prompts?, graphTools?, fileAccess? } */
 export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -161,12 +149,6 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 			return { ok: false, error: "workerRequestConcurrency must be a positive, safely representable whole number" };
 		}
 		settings.workerRequestConcurrency = raw.workerRequestConcurrency;
-	}
-	if (raw.googleFlexTier !== undefined) {
-		if (!isGoogleFlexTier(raw.googleFlexTier)) {
-			return { ok: false, error: `googleFlexTier must be ${GOOGLE_FLEX_TIERS.map((tier) => `"${tier}"`).join(", ")}` };
-		}
-		settings.googleFlexTier = raw.googleFlexTier;
 	}
 	if (raw.models !== undefined) {
 		const models = asRecord(raw.models);
@@ -203,16 +185,6 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 	const prompts = parseBooleanMap(raw.prompts, "prompts");
 	if (prompts.error) return { ok: false, error: prompts.error };
 	if (prompts.map) settings.prompts = prompts.map;
-	if (raw.search !== undefined) {
-		const search = asRecord(raw.search);
-		if (!search) return { ok: false, error: "search must be an object" };
-		if (search.engine !== undefined) {
-			if (!isSearchEngineId(search.engine)) {
-				return { ok: false, error: `search.engine must be ${SEARCH_ENGINES.map((engine) => `"${engine.id}"`).join(", ")}` };
-			}
-			settings.search = { engine: search.engine };
-		}
-	}
 	// Prober graph tools (wave 7, owner ruling 2026-09-23): an agent-section
 	// subsection, not a tool-toggles key — the mechanism is agent capability
 	// (tool registration), the subject is the graph. Strict write side:
@@ -447,100 +419,15 @@ export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<Model
 	return { ok: true, settings };
 }
 
-/** compaction: opt-in reasoning accounting (boolean, default off) and the
- *  projected-token budget over which a session summarizes its own history
- *  into the compaction marker. Strict write side: a present
- *  thresholdTokens must be a number at or above the floor (the floor is
- *  anti-churn: each compaction keeps a ~20k-token recent tail, so a
- *  smaller threshold would re-summarize the tail it just wrote). Absent =
- *  factory default 150k at resolution. Replace-whole, like every
- *  section. */
-export function parseCompactionSettingsBody(body: unknown): SettingsBodyResult<CompactionSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const settings: CompactionSettings = {};
-	if (raw.includeReasoning !== undefined) {
-		if (typeof raw.includeReasoning !== "boolean") {
-			return { ok: false, error: "includeReasoning must be true or false" };
-		}
-		settings.includeReasoning = raw.includeReasoning;
-	}
-	if (raw.thresholdTokens !== undefined) {
-		if (typeof raw.thresholdTokens !== "number" || !Number.isFinite(raw.thresholdTokens)) {
-			return { ok: false, error: "thresholdTokens must be a number" };
-		}
-		const floored = Math.floor(raw.thresholdTokens);
-		if (floored < COMPACTION_THRESHOLD_FLOOR) {
-			return {
-				ok: false,
-				error: `thresholdTokens must be at least ${COMPACTION_THRESHOLD_FLOOR} (compaction keeps a ~20k-token recent tail — smaller budgets would churn it)`,
-			};
-		}
-		settings.thresholdTokens = floored;
-	}
-	return { ok: true, settings };
-}
-
-/** dictation: { language?: one of Nova-3's supported language codes } */
-export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<DictationSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	if (raw.language === undefined) return { ok: true, settings: {} };
-	if (!isDictationLanguage(raw.language)) return { ok: false, error: "Unsupported dictation language" };
-	return { ok: true, settings: { language: raw.language } };
-}
-
-/** The custom endpoint's per-model pins (PATCH /api/custom-provider): the
- *  whole desired map, replace-whole like every section. Strict write side — a
- *  token count must be a whole number at or above the floor (the read side
- *  clamps, this rejects — the compaction discipline). `reasoning` is the
- *  tri-state capability pin, not a backend execution toggle. */
-export function parseCustomModelOverridesBody(
-	body: unknown,
-): SettingsBodyResult<Record<string, CustomModelOverride>> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const map = asRecord(raw.overrides);
-	if (!map) return { ok: false, error: "overrides must be a { modelId: { context?, maxTokens?, reasoning? } } map" };
-	const out: Record<string, CustomModelOverride> = {};
-	for (const [key, value] of Object.entries(map)) {
-		const id = key.trim();
-		if (!id) return { ok: false, error: "override keys must be non-empty model ids" };
-		const entry = asRecord(value);
-		if (!entry) return { ok: false, error: `override for ${id} must be an object` };
-		const pin: CustomModelOverride = {};
-		for (const field of ["context", "maxTokens"] as const) {
-			const v = entry[field];
-			if (v === undefined) continue;
-			if (typeof v !== "number" || !Number.isInteger(v) || v < CUSTOM_MODEL_PIN_FLOOR) {
-				return {
-					ok: false,
-					error: `${field} for ${id} must be a whole number of tokens at least ${CUSTOM_MODEL_PIN_FLOOR}`,
-				};
-			}
-			pin[field] = v;
-		}
-		if (entry.reasoning !== undefined) {
-			if (typeof entry.reasoning !== "boolean") return { ok: false, error: `reasoning for ${id} must be true or false` };
-			pin.reasoning = entry.reasoning;
-		}
-		Object.defineProperty(out, id, { value: pin, enumerable: true, configurable: true, writable: true });
-	}
-	return { ok: true, settings: out };
-}
-
-/** The section→parser map for PUT /api/settings/[section]. The custom endpoint
- *  is NOT a section — it connects via POST /api/custom-provider. */
+/** The section→parser map for PUT /api/settings/[section]. */
 export const SETTINGS_SECTIONS = {
 	general: parseGeneralSettingsBody,
 	chat: parseSettingsBody,
+	agy: parseAgySettingsBody,
 	agent: parseAgentSettingsBody,
 	appearance: parseAppearanceSettingsBody,
 	graph: parseGraphSettingsBody,
-	compaction: parseCompactionSettingsBody,
 	models: parseModelsSettingsBody,
-	dictation: parseDictationSettingsBody,
-	claudeCode: parseClaudeCodeSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

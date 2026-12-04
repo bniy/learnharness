@@ -36,8 +36,7 @@ import {
 	KEYBOARD_ACTIONS,
 } from "@/src/core";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
-import { isDictationActive } from "@/components/dictation";
-import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/plugin-input-focus";
+import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground } from "@/components/plugin-input-focus";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
@@ -100,11 +99,6 @@ export function KeyboardShortcuts() {
 				// then abort the turn (a server-side turn has no client
 				// request to abort — the abort seam in Chat decides what's
 				// honestly stoppable, layered by escAbortTarget).
-				if (isDictationActive()) {
-					e.preventDefault();
-					window.dispatchEvent(new CustomEvent("lh:kbd-cancel-dictation"));
-					return;
-				}
 				window.dispatchEvent(new CustomEvent("lh:kbd-abort-turn"));
 				return;
 			}
@@ -153,9 +147,6 @@ export function KeyboardShortcuts() {
 					break;
 				default:
 					if (dispatchFocusedPluginShortcut(action, controller)) break;
-					// Core dictation is a background-page service, not a modal
-					// command. A foreground plugin gets its focused claim above.
-					if (action === "toggle-dictation" && !isInteractionScopeEligible(document.body, controller)) break;
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 			}
 		};

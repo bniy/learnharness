@@ -23,8 +23,8 @@ export interface ServerEvents {
 	"chats-changed": Record<string, never>;
 	/** Source inventory, display names, or organizational folders changed. */
 	"sources-changed": Record<string, never>;
-	/** Web subscription state changed. No account or credential data on the bus. */
-	"subscriptions-changed": Record<string, never>;
+	/** Antigravity CLI runtime or authentication status changed. */
+	"agy-changed": Record<string, never>;
 	/** A chat's record changed WITHOUT a turn (the silent dismissal write).
 	 *  Same notify-then-fetch contract as the turn events: open views of
 	 *  the chat refetch and adopt the durable record. */
@@ -54,7 +54,7 @@ export const SERVER_EVENT_TYPES = [
 	"activity-changed",
 	"chats-changed",
 	"sources-changed",
-	"subscriptions-changed",
+	"agy-changed",
 	"record-changed",
 	"compaction-changed",
 	"side-chats-changed",

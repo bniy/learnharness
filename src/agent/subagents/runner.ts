@@ -1,5 +1,4 @@
-import type { PiEngine } from "../models.ts";
-import type { SearchProvider } from "../../core/search.ts";
+import type { SubagentEngine } from "./agy-run.ts";
 import {
 	accumulateJobUsage,
 	buildSubagentSteer,
@@ -35,66 +34,18 @@ import { runVisualMaker } from "./visual-maker.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
 import { loadPdfFigureSource, type PdfFigureSource } from "../tools/pdf-figure.ts";
 
-/**
- * The background job runner (contracts.ts "THE ASYNC PROTOCOL" §2–3), created
- * via createJobRunner({ chatStore, jobStore, deliver }) — the composition root
- * (chat-handler) injects the storage ports and the WAKE SEAM (the server-side
- * steer delivery, src/server/jobs.ts); this module never imports an adapter.
- *
- *   runJob(jobId) — runs the kind's sub-agent loop in the background
- *     (the job tools' execute fires this via the spawn seam, fire-and-forget),
- *     updating the job's activity line on every iteration. On completion the
- *     runner builds the STEER MESSAGE (buildSubagentSteer) and hands it to
- *     `deliver` without waiting. The worker's final outcome and pending
- *     delivery are saved together; the session owns delivery from then on.
- *
- *   On failure the result is the failure shape (empty html/svg + "FAILED: …"
- *   notes; research: failure brief) — and it STILL steers, because the
- *   teacher must learn the outcome. Failed delivery starts stay quietly
- *   pending and never rewrite the worker's computation outcome.
- */
+export const researchModelOverride: { current?: SubagentEngine } = {};
+export const demoModelOverride: { current?: SubagentEngine } = {};
+export const visualModelOverride: { current?: SubagentEngine } = {};
+export const pdfModelOverride: { current?: SubagentEngine } = {};
 
-/**
- * Test seam: the spawn wiring has no injection point at the tool layer, so
- * tests swap in a scripted pi engine here to keep job tests off the network.
- * Undefined in production. (The jobs spawn through the module-level KIND
- * runners, which read these at call time.)
- */
-export const researchModelOverride: { current?: PiEngine } = {};
-export const demoModelOverride: { current?: PiEngine } = {};
-export const visualModelOverride: { current?: PiEngine } = {};
-export const pdfModelOverride: { current?: PiEngine } = {};
-
-/** The dispatch-time tool input (from src/agent/tools/jobs.ts schemas). */
 type JobToolInput = ResearchToolInput | DemoToolInput | VisualToolInput | PdfToolInput;
 
 export interface JobRunnerDeps {
 	chatStore: ChatStore;
 	jobStore: JobStore;
-	/**
-	 * Hand a finished job's steer to the session delivery registry. The
-	 * promise tracks durable marker acceptance, but the worker never waits
-	 * on it. Its persisted pending obligation survives process restart.
-	 */
 	deliver: (steer: SteerMessage) => Promise<void>;
-	/** Settings-resolved engine per role (model slots wave, 2026-09-20):
-	 *  the role-override → slot chain, read FRESH per job (the server
-	 *  wiring passes effectiveSettings-based resolution). Test overrides
-	 *  (below) still win. BYOK (owner, 2026-09-22): the chain may end
-	 *  EMPTY → undefined; runJob then refuses the spawn honestly instead
-	 *  of guessing a model. */
-	engineFor?: (role: ModelRole) => PiEngine | undefined;
-	/** The search seam (search port wave, 2026-09-20): resolves the LIVE
-	 *  provider fresh per job — server/search.ts composition injected by
-	 *  the wiring; null = honestly unavailable (the researcher's web_search
-	 *  reports it as recoverable text). Absent seam (tests) reads the same;
-	 *  research dispatch and web_fetch do not require search credentials. */
-	searchProvider?: () => SearchProvider | null;
-	/** Key-presence gate (provider-key interlude, 2026-09-25): given the
-	 *  resolved engine's provider + the kind's slot tier, return the
-	 *  refusal envelope when the provider's key is missing (null = run).
-	 *  Injected because the agent layer may not read the key store; absent
-	 *  in tests that inject engines directly (test engines never owe a key). */
+	engineFor?: (role: ModelRole) => SubagentEngine | undefined;
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
 }
 
@@ -136,7 +87,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 * then writes through the job store so the poll sees progress). */
 	const usageTotals = new Map<string, JobUsage>();
 
-	function makeLoopContext(jobId: string, engine: PiEngine): LoopContext {
+	function makeLoopContext(jobId: string, engine: SubagentEngine): LoopContext {
 		const chatId = jobStore.getJob(jobId)?.chatId;
 		// Provider-qualified stamp: the engine's actual model — the only
 		// thing that ran (BYOK: no config-pin fallback stamps exist).
@@ -172,8 +123,8 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 *  tests swap scripted engines without touching deps), then the injected
 	 *  settings-resolved engineFor. undefined = the BYOK chain came up
 	 *  empty (owner, 2026-09-22) — runJob refuses below, honestly. */
-	function pickEngine(kind: BuiltinJobKind): PiEngine | undefined {
-		const testOverride: Record<string, { current?: PiEngine } | undefined> = {
+	function pickEngine(kind: BuiltinJobKind): SubagentEngine | undefined {
+		const testOverride: Record<string, { current?: SubagentEngine } | undefined> = {
 			researcher: researchModelOverride,
 			demoBuilder: demoModelOverride,
 			visualMaker: visualModelOverride,
@@ -184,7 +135,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	const KIND_RUNNERS: Record<
 		BuiltinJobKind,
-		(jobId: string, engine: PiEngine, input: JobToolInput | undefined, loop: LoopContext) => Promise<void>
+		(jobId: string, engine: SubagentEngine, input: JobToolInput | undefined, loop: LoopContext) => Promise<void>
 	> = {
 		research: (jobId, engine, input, loop) => runResearchJob(jobId, engine, input, loop),
 		demo: (jobId, engine, input, loop) => runDemoJob(jobId, engine, input, loop),
@@ -341,7 +292,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	async function runResearchJob(
 		jobId: string,
-		model: PiEngine | undefined,
+		model: SubagentEngine | undefined,
 		passedInput: JobToolInput | undefined,
 		loop: LoopContext,
 	): Promise<void> {
@@ -376,7 +327,6 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			jobStore.updateJob(jobId, { activity: "researching" });
 			const brief = await runResearcherAgent(prompt, {
 				engine: model,
-				search: deps.searchProvider,
 				pdfDir,
 				abortSignal: loop.abortSignal,
 				chatId: loop.chatId,
@@ -411,7 +361,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	async function runDemoJob(
 		jobId: string,
-		model: PiEngine | undefined,
+		model: SubagentEngine | undefined,
 		passedInput: JobToolInput | undefined,
 		loop: LoopContext,
 	): Promise<void> {
@@ -448,7 +398,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	async function runVisualJob(
 		jobId: string,
-		model: PiEngine | undefined,
+		model: SubagentEngine | undefined,
 		passedInput: JobToolInput | undefined,
 		loop: LoopContext,
 	): Promise<void> {
@@ -512,7 +462,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 
 	async function runPdfJob(
 		jobId: string,
-		model: PiEngine | undefined,
+		model: SubagentEngine | undefined,
 		passedInput: JobToolInput | undefined,
 		loop: LoopContext,
 	): Promise<void> {

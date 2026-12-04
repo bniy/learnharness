@@ -1,9 +1,15 @@
-/** Client-safe accounting folds. Rates and calculation live on the server,
- * using Pi's catalog and calculateCost; no copied pricing table lives here. */
+/**
+ * Client-safe token and session accounting folds for the Antigravity CLI backend.
+ *
+ * Antigravity CLI (`agy`) handles billing/entitlements directly under the user's
+ * Google account. LearnHarness never estimates dollar prices; token totals and
+ * cache hit rates fold cleanly and surface `"Antigravity CLI"` as the billing source.
+ */
+import { AGY_PROVIDER } from "./contracts/agy.ts";
 import type { CallUsage, ChatRecord, JobRecord, TurnUsage } from "./contracts.ts";
-import { NATIVE_SUBSCRIPTIONS } from "./contracts/subscriptions.ts";
 
 export type CallPricer = (usage: Partial<CallUsage>, model: string) => number | null;
+
 export interface SessionPricing {
 	cost: number;
 	unpriced: number;
@@ -13,16 +19,24 @@ export interface SessionPricing {
 	turnCosts: Record<string, number | null>;
 }
 
-export function isChatGPTPlan(model: string | undefined): boolean {
-	return model?.startsWith("chatgpt:") === true;
-}
+export const unpricedCallPricer: CallPricer = () => null;
+export const callCost: CallPricer = unpricedCallPricer;
+
 export function subscriptionLabel(model: string | undefined): string | undefined {
-	if (isChatGPTPlan(model)) return "ChatGPT";
-	return NATIVE_SUBSCRIPTIONS.find((p) => model?.startsWith(`${p.logicalId}:`))?.label;
+	if (!model) return undefined;
+	if (model.startsWith(`${AGY_PROVIDER}:`)) return "Antigravity CLI";
+	return undefined;
 }
-export function isSubscriptionModel(model: string | undefined): boolean { return subscriptionLabel(model) !== undefined; }
+
+export function isSubscriptionModel(model: string | undefined): boolean {
+	return subscriptionLabel(model) !== undefined;
+}
+
 export function subscriptionLabels(models: readonly (string | undefined)[]): string[] {
-	return [...new Set(models.flatMap((model) => { const label = subscriptionLabel(model); return label ? [label] : []; }))];
+	return [...new Set(models.flatMap((model) => {
+		const label = subscriptionLabel(model);
+		return label ? [label] : [];
+	}))];
 }
 
 /** Absent stays absent. Long-cache precision is unknown if any write-bearing
@@ -36,17 +50,13 @@ export function sumSteps(steps: readonly CallUsage[]): CallUsage {
 		cacheReadTokens: sumIfAny(steps.map((s) => s.cacheReadTokens)),
 		cacheWriteTokens: sumIfAny(steps.map((s) => s.cacheWriteTokens)),
 		cacheWrite1hTokens: steps.some((s) => (s.cacheWriteTokens ?? 0) > 0 && s.cacheWrite1hTokens === undefined)
-			? undefined : sumIfAny(steps.map((s) => s.cacheWrite1hTokens)),
+			? undefined
+			: sumIfAny(steps.map((s) => s.cacheWrite1hTokens)),
 		reasoningTokens: sumIfAny(steps.map((s) => s.reasoningTokens)),
 	};
 }
 
-/** Observed session-wide token reuse, not a prediction of cache warmth.
- * Pi's fresh input excludes both cache buckets. Weight by prompt tokens,
- * never by call percentages; writes count once (the 1h bucket is a subset).
- * Missing cache counts mean no recorded reuse, not proven cache misses.
- * Hide until positive reads exist; incomplete/invalid input cannot yield a rate.
- */
+/** Observed session-wide token reuse, not a prediction of cache warmth. */
 export function sessionCacheHitRate(record: Pick<ChatRecord, "turns">): number | null {
 	let promptTokens = 0;
 	let cacheReadTokens = 0;
@@ -61,10 +71,11 @@ export function sessionCacheHitRate(record: Pick<ChatRecord, "turns">): number |
 		}
 	}
 	return cacheReadTokens > 0 && Number.isFinite(promptTokens)
-		? cacheReadTokens / promptTokens : null;
+		? cacheReadTokens / promptTokens
+		: null;
 }
 
-export function turnCost(turn: Pick<TurnUsage, "model" | "steps">, price: CallPricer): number | null {
+export function turnCost(turn: Pick<TurnUsage, "model" | "steps">, price: CallPricer = unpricedCallPricer): number | null {
 	if (isSubscriptionModel(turn.model) || turn.steps.length === 0) return null;
 	let total = 0;
 	for (const step of turn.steps) {
@@ -75,7 +86,7 @@ export function turnCost(turn: Pick<TurnUsage, "model" | "steps">, price: CallPr
 	return total;
 }
 
-export function sessionCost(record: Pick<ChatRecord, "turns">, price: CallPricer): SessionPricing {
+export function sessionCost(record: Pick<ChatRecord, "turns">, price: CallPricer = unpricedCallPricer): SessionPricing {
 	let cost = 0;
 	let unpriced = 0;
 	let subscription = 0;
@@ -87,17 +98,19 @@ export function sessionCost(record: Pick<ChatRecord, "turns">, price: CallPricer
 		else if (dollars === null) unpriced++;
 		else cost += dollars;
 	}
-	return { cost, unpriced, ...(subscription ? { subscription, subscriptionProviders: subscriptionLabels((record.turns ?? []).map((turn) => turn.model)) } : {}), turnCosts };
+	return {
+		cost,
+		unpriced,
+		...(subscription ? { subscription, subscriptionProviders: subscriptionLabels((record.turns ?? []).map((turn) => turn.model)) } : {}),
+		turnCosts,
+	};
 }
 
-export function jobCost(job: Pick<JobRecord, "usage">, price: CallPricer): number | null {
+export function jobCost(job: Pick<JobRecord, "usage">, price: CallPricer = unpricedCallPricer): number | null {
 	const usage = job.usage;
 	if (!usage || isSubscriptionModel(usage.model)) return null;
 	if (usage.calls && usage.calls.length === usage.steps) {
 		return turnCost({ model: usage.model, steps: usage.calls }, price);
 	}
-	// An old one-call job is fully reconstructible from its total. For a
-	// multi-call job, the server resolver decides whether aggregate pricing
-	// is safe for this model (tiered models need the lost per-call sizes).
 	return price(usage, usage.model);
 }

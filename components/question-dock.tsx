@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -481,34 +480,6 @@ function QuestionDockForm({
 	const [confIdx, setConfIdx] = useState<number>(initialDraft?.confidenceIndex ?? DEFAULT_CONFIDENCE_INDEX);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
 
-	// The PRIMARY dictation input (owner, STT round 1): while a question
-	// waits, dictated finals land HERE, never in the hidden composer — text
-	// mode owns "Your answer", select modes own "Your thinking". The claim
-	// is effect-scoped, so the question unmounting releases it and
-	// dictation falls back to the composer automatically.
-	useDictationTarget(
-		useCallback(
-			(t: string) => {
-				// Ref-first (see the refs block above): the join is computed from
-				// the mirror, then both mirrors agree with state — a submit
-				// resuming post-finish reads the tail, never a stale closure.
-				if (qd.mode === "text") {
-					const v = joinDictation(answerTextRef.current, t);
-					answerTextRef.current = v;
-					setText(v);
-				} else {
-					const v = joinDictation(thinkingTextRef.current, t);
-					thinkingTextRef.current = v;
-					setThinking(v);
-				}
-			},
-			[qd.mode],
-		),
-		// Released while a teach check sits unrevealed (owner 2026-10-03):
-		// the reading-thinking field owns dictated speech during the reading.
-		dictationClaim,
-	);
-
 	const toggle = (idx: number) => setSel(toggleOption(selectMode, sel, idx));
 
 	const nativeCanSubmit =
@@ -541,17 +512,7 @@ function QuestionDockForm({
 			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller), capture: captureRequest });
 			return;
 		}
-		/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while
-		 * a run is live with reasoning still in Deepgram's hands. Stop the
-		 * run, let the last finals land in the target field, and only then
-		 * build the answer — the spoken reasoning is never lost to a
-		 * forgotten stop. The field values below come from the REF mirrors
-		 * because the flush lands via setState after an await. */
-		if (!isDictationActive()) {
-			doSubmit();
-			return;
-		}
-		void finishDictation().then(doSubmit);
+		doSubmit();
 	};
 	const captureRequest = (): AnswerRequest => {
 		const { sel, other, confIdx } = formValues.current;

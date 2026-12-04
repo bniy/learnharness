@@ -2,6 +2,19 @@
 
 const HEADER = "x-learnharness-desktop";
 
+/** Verify an IPC event came from the top-level frame of a live BrowserWindow on our loopback origin. */
+function trustedSender(event, origin, BrowserWindow) {
+	try {
+		const win = BrowserWindow.fromWebContents(event.sender);
+		if (!win || win.isDestroyed() || event.sender.isDestroyed()) return false;
+		if (event.senderFrame && event.senderFrame !== event.sender.mainFrame) return false;
+		const senderUrl = event.senderFrame?.url || event.sender.getURL();
+		return new URL(senderUrl).origin === origin;
+	} catch {
+		return false;
+	}
+}
+
 /** Called for EVERY outgoing request, so redirects cannot carry the secret
  * to another origin. Never expose this function or its secret to preload. */
 function desktopAPIHeaders(details, origin, secret, windows) {
@@ -22,4 +35,4 @@ function desktopAPIHeaders(details, origin, secret, windows) {
 	} catch { /* Missing/destroyed/navigated frames fail closed. */ }
 	return headers;
 }
-module.exports = { desktopAPIHeaders, HEADER };
+module.exports = { desktopAPIHeaders, trustedSender, HEADER };

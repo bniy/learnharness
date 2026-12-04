@@ -4,7 +4,7 @@ import { ChevronDownIcon } from "lucide-react";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { useDisclosure } from "@/components/disclosure-store";
 import { cn } from "@/lib/utils";
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ImageContent } from "@/src/core";
 import { SubmittedImages } from "./submitted-images";
 import { PathText } from "@/components/file-path-chip";
 

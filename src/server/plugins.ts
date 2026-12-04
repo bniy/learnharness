@@ -18,10 +18,9 @@ import { deliverJobResult, setPluginJobRecovery } from "./jobs.ts";
 import { createPluginHost } from "./plugin-host.ts";
 import { createPluginTransport } from "./plugin-transport.ts";
 import { createPluginDocumentConverter } from "./plugin-documents.ts";
-import type { AgentBuildOptions } from "../agent/teacher-agent.ts";
+import type { RoleCompositionOptions } from "../agent/teacher-agent.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
-import { compactionInFlight } from "./compaction.ts";
 
 export const pluginDirectory = path.join(/* turbopackIgnore: true */ PATHS.data, "plugins");
 // Explicitly staged by build-server, not discovered by Next's filesystem tracer.
@@ -42,7 +41,7 @@ function runtime(): Runtime {
 	if (global.__lhPlugins) return global.__lhPlugins;
 	const learning = createPluginLearningData({
 		directory: PATHS.data, chatStore: stores.chatStore, graphStore: stores.graphStore,
-		isBusy: isTurnRunning, isCompacting: compactionInFlight,
+		isBusy: isTurnRunning, isCompacting: () => false,
 		readMetadata(name) {
 			assertGraphFormat();
 			try { return JSON.parse(fs.readFileSync(name === "format.json" ? GRAPH_FORMAT_FILE : RENDER_SETTINGS_FILE, "utf8")); }
@@ -110,7 +109,7 @@ export async function getPluginHost(): Promise<Host> {
 	return host;
 }
 /** Await startup once; actual factories run synchronously during per-turn Agent construction. */
-export async function getPluginAgentContributions(): Promise<NonNullable<AgentBuildOptions["pluginContributions"]>> {
+export async function getPluginAgentContributions(): Promise<NonNullable<RoleCompositionOptions["pluginContributions"]>> {
 	return (await getPluginHost()).agentContributions;
 }
 /** Await startup before reading canonical truth; the returned resolver itself is synchronous. */

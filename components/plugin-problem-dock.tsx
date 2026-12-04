@@ -11,7 +11,6 @@ import { ownPluginQuestionKeys } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { usePlugins } from "./plugins";
-import { finishDictation } from "./dictation";
 import type { PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 
 export function problemMountContext(snapshot: PluginProblemSnapshot, chatId: string, signal: AbortSignal): PluginProblemMountContext {
@@ -97,7 +96,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
     };
     try {
       if (before.prepareSubmission) await before.prepareSubmission(capture, valid, accepted);
-      else { await finishDictation(); if (valid() && await before.send(capture())) accepted(); }
+      else { if (valid() && await before.send(capture())) accepted(); }
     } catch { /* Invalid/cancelled preparation preserves every draft channel. */ }
     finally { latch.current = false; setSubmitting(false); }
   }, [controller, failed]);

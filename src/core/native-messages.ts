@@ -33,13 +33,12 @@
  * question gate holds steers; a POST would 409).
  */
 
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
+import type { AgentMessage, AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "./agent-types.ts";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import { ImmutableReadCache } from "./immutable-data.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
-import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
+import { AGY_PROVIDER } from "./contracts/agy.ts";
 import {
 	CONCLUDE_ACK_TEXT,
 	HANDOFF_TEXT,
@@ -60,16 +59,7 @@ export const INTERRUPTED_TEXT =
 
 // ─── The record's message type ───────────────────────────────────────────────
 
-/**
- * The app's custom message (declaration-merged into pi-agent-core's
- * CustomAgentMessages below). Shaped like pi's own CustomMessage —
- * `content` is the MODEL-facing text (single-sourced in core/contracts,
- * never fake human speech), `details` is the UI payload (never
- * model-visible), `display` marks messages the UI renders (our projection
- * keys rendering on customType; the flag documents intent).
- */
 export interface LhMarkerMessage {
-	/** Record identity (pi messages carry no id — see the file header). */
 	id: string;
 	role: "custom";
 	customType:
@@ -85,42 +75,32 @@ export interface LhMarkerMessage {
 		| "compaction"
 		| "side-question"
 		| "side-question-told";
-	/** The model-facing text ("" for plan blocks — UI-only). */
 	content: string;
 	display: boolean;
-	/** Per-customType UI payload. Practice-thinking images also project to
-	 * native model blocks; its content string remains the text authority. */
 	details: unknown;
 	timestamp: number;
 }
 
-declare module "@earendil-works/pi-agent-core" {
+declare module "./agent-types.ts" {
 	interface CustomAgentMessages {
 		lhMarker: LhMarkerMessage;
 	}
 }
 
-/** A record message: a native pi message (or our marker) plus the record id. */
 export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | LhMarkerMessage) & {
 	id: string;
-	/** CLI-reported effective context budget, not a catalog model maximum.
-	 * App-only metadata: never transmitted as provider/model message content. */
 	cliContextWindow?: number;
-	/** Host-owned occurrence annotations, never model input. */
 	lhQuestions?: PluginQuestionOccurrenceMap;
-	/** Exact binding for genuine plugin-question results (details stays public envelope). */
 	lhQuestionOccurrence?: PluginQuestionOccurrence;
 };
 
-/** Latest response only: never borrow an older process/model's window when
- * a fresh response has no metadata. Compaction invalidates the old report. */
 export function cliContextWindowOf(messages: readonly LhMessage[]): { model: string; tokens: number } | null {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i]!;
 		if (message.role === "custom" && message.customType === "compaction") return null;
 		if (message.role !== "assistant") continue;
 		const tokens = message.cliContextWindow;
-		return message.provider === CLAUDE_CODE_PROVIDER && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
+		return message.provider === AGY_PROVIDER && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
 			? { model: `${message.provider}:${message.model}`, tokens } : null;
 	}
 	return null;

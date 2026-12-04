@@ -11,7 +11,7 @@ import {
 } from "../core/graph-deletion.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
-import { callCost } from "./pricing.ts";
+import { callCost } from "../core/prices.ts";
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:

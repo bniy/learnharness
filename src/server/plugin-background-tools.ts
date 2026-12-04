@@ -1,6 +1,6 @@
 /** Native ack-now/result-steer-later adapter. Workers own execution and canonical outcomes. */
 import { createHash } from "node:crypto";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentTool } from "../core/agent-types.ts";
 import type { Static, TSchema } from "typebox";
 import { buildJobFailureSteer, buildSubagentSteer, type JobRecord, type SteerMessage } from "../core/contracts/jobs.ts";
 import type { JobStore } from "../core/ports.ts";

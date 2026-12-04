@@ -1,5 +1,4 @@
-import type { ToolCallHooks } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ToolCallHooks } from "../core/agent-types.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { SEND_TO_USER_TOOL, sendToUserText } from "../core/native-messages.ts";
 import { sendToUserApplies } from "./tools/send-to-user.ts";

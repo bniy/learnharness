@@ -1,5 +1,5 @@
 "use strict";
-const { trustedSender } = require("./chatgpt-ipc.cjs");
+const { trustedSender } = require("./desktop-api.cjs");
 
 /** Path reference only: fixed directory-only dialog, no enumeration or access grant.
  * Keep the mode whitelist and all trust checks in the main process. */
